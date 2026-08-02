@@ -1015,6 +1015,14 @@ function getAuditTitle(event: ActivityAuditEvent) {
     return "Retry scheduled";
   }
 
+  if (event.action === "paper_processing_job_failed") {
+    return "Job failed";
+  }
+
+  if (event.action === "paper_processing_job_lease_lost") {
+    return "Job lease lost";
+  }
+
   if (event.action === "paper_report_email_sent") {
     return "Report email sent";
   }
@@ -1113,6 +1121,8 @@ function getAuditDetail(event: ActivityAuditEvent) {
   if (
     event.action === "gmail_ingest_failed" ||
     event.action === "paper_processing_job_retry_scheduled" ||
+    event.action === "paper_processing_job_failed" ||
+    event.action === "paper_processing_job_lease_lost" ||
     event.action === "paper_report_email_failed"
   ) {
     return getMetadataString(event.metadata, "error");
@@ -1298,11 +1308,14 @@ function getAuditChips(event: ActivityAuditEvent): ActivityChip[] {
   if (
     event.action === "paper_processing_job_claimed" ||
     event.action === "paper_processing_job_completed" ||
-    event.action === "paper_processing_job_retry_scheduled"
+    event.action === "paper_processing_job_retry_scheduled" ||
+    event.action === "paper_processing_job_failed" ||
+    event.action === "paper_processing_job_lease_lost"
   ) {
     const source = getMetadataString(event.metadata, "source");
     const attempt = getMetadataNumber(event.metadata, "attempt");
     const nextRunAfter = getMetadataString(event.metadata, "nextRunAfter");
+    const maxAttempts = getMetadataNumber(event.metadata, "maxAttempts");
     const chips: ActivityChip[] = [];
 
     if (source) {
@@ -1314,7 +1327,10 @@ function getAuditChips(event: ActivityAuditEvent): ActivityChip[] {
 
     if (typeof attempt === "number") {
       chips.push({
-        label: `Try ${attempt}`,
+        label:
+          typeof maxAttempts === "number"
+            ? `Try ${attempt} of ${maxAttempts}`
+            : `Try ${attempt}`,
         className: neutralChipClasses(),
       });
     }

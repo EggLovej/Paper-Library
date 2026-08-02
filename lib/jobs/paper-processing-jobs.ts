@@ -2,22 +2,34 @@ import { logSystemAuditEvent } from "@/lib/auth/audit";
 import { processPaper } from "@/lib/paper-processing";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
+import {
+  createPaperProcessingJobInsert,
+  getPaperProcessingFailureDisposition,
+} from "./paper-processing-policy";
+
 type PaperProcessingJob = {
   id: string;
   paper_id: string;
   arxiv_id: string;
   attempts: number;
+  max_attempts: number;
+  locked_at: string;
+  claim_token: string;
+};
+
+type ClaimedPaperProcessingJobRow = {
+  job_id: string;
+  paper_id: string;
+  arxiv_id: string;
+  attempts: number;
+  max_attempts: number;
+  locked_at: string;
+  claim_token: string;
 };
 
 type ProcessPaperProcessingJobsOptions = {
   source?: string;
 };
-
-const RETRY_DELAYS_MS = [
-  2 * 60_000,
-  60 * 60_000,
-  24 * 60 * 60_000,
-];
 
 export async function enqueuePaperProcessingJob(
   supabase: SupabaseServerClient,
@@ -41,15 +53,30 @@ export async function enqueuePaperProcessingJob(
 
   const { data, error } = await supabase
     .from("paper_processing_jobs")
-    .insert({
-      paper_id: paperId,
-      arxiv_id: arxivId,
-      status: "pending",
-    })
+    .insert(createPaperProcessingJobInsert(paperId, arxivId))
     .select("id, status")
     .single<{ id: string; status: string }>();
 
   if (error) {
+    // The partial unique index is the final concurrency guard. If another
+    // request won the insert race, return that active job idempotently.
+    if (error.code === "23505") {
+      const { data: concurrentJob, error: concurrentJobError } = await supabase
+        .from("paper_processing_jobs")
+        .select("id, status")
+        .eq("paper_id", paperId)
+        .in("status", ["pending", "processing"])
+        .maybeSingle<{ id: string; status: string }>();
+
+      if (concurrentJobError) {
+        throw new Error(concurrentJobError.message);
+      }
+
+      if (concurrentJob) {
+        return concurrentJob;
+      }
+    }
+
     throw new Error(error.message);
   }
 
@@ -59,106 +86,108 @@ export async function enqueuePaperProcessingJob(
 async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
   const staleLockCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
 
-  await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "pending",
-      locked_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("status", "processing")
-    .lt("locked_at", staleLockCutoff);
-
-  const { data: jobs, error: loadError } = await supabase
-    .from("paper_processing_jobs")
-    .select("id, paper_id, arxiv_id, attempts")
-    .eq("status", "pending")
-    .lte("run_after", new Date().toISOString())
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .returns<PaperProcessingJob[]>();
-
-  if (loadError) {
-    throw new Error(loadError.message);
-  }
-
-  const job = jobs?.[0];
-
-  if (!job) {
-    return null;
-  }
-
-  const { data: claimedJob, error: claimError } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "processing",
-      attempts: job.attempts + 1,
-      locked_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.id)
-    .eq("status", "pending")
-    .select("id, paper_id, arxiv_id, attempts")
-    .maybeSingle<PaperProcessingJob>();
+  const { data, error: claimError } = await supabase.rpc(
+    "claim_next_paper_processing_job",
+    {
+      p_stale_before: staleLockCutoff,
+    },
+  );
 
   if (claimError) {
     throw new Error(claimError.message);
   }
 
-  return claimedJob;
+  const claimedJob = (data as ClaimedPaperProcessingJobRow[] | null)?.[0];
+
+  if (!claimedJob) {
+    return null;
+  }
+
+  return {
+    id: claimedJob.job_id,
+    paper_id: claimedJob.paper_id,
+    arxiv_id: claimedJob.arxiv_id,
+    attempts: claimedJob.attempts,
+    max_attempts: claimedJob.max_attempts,
+    locked_at: claimedJob.locked_at,
+    claim_token: claimedJob.claim_token,
+  } satisfies PaperProcessingJob;
 }
 
 async function markJobCompleted(
   supabase: SupabaseServerClient,
-  jobId: string,
+  job: PaperProcessingJob,
 ) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("paper_processing_jobs")
     .update({
       status: "completed",
       completed_at: new Date().toISOString(),
       locked_at: null,
+      claim_token: null,
       last_error: null,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", jobId);
+    .eq("id", job.id)
+    .eq("status", "processing")
+    .eq("claim_token", job.claim_token)
+    .select("id")
+    .maybeSingle<{ id: string }>();
 
   if (error) {
     throw new Error(error.message);
   }
+
+  return Boolean(data);
 }
 
 async function markJobFailed(
   supabase: SupabaseServerClient,
   job: PaperProcessingJob,
   errorMessage: string,
+  retryable: boolean,
 ) {
-  const retryDelayMs =
-    RETRY_DELAYS_MS[job.attempts - 1] ??
-    RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
-  const runAfter = new Date(Date.now() + retryDelayMs);
+  const disposition = getPaperProcessingFailureDisposition({
+    attempts: job.attempts,
+    maxAttempts: job.max_attempts,
+    retryable,
+  });
+  const terminal = disposition.outcome === "failed";
+  const updatedAt = new Date().toISOString();
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("paper_processing_jobs")
     .update({
-      status: "pending",
-      run_after: runAfter.toISOString(),
+      status: terminal ? "failed" : "pending",
+      ...(disposition.outcome === "retry"
+        ? { run_after: disposition.nextRunAfter }
+        : {}),
       locked_at: null,
+      claim_token: null,
+      completed_at: terminal ? updatedAt : null,
       last_error: errorMessage,
-      updated_at: new Date().toISOString(),
+      updated_at: updatedAt,
     })
-    .eq("id", job.id);
+    .eq("id", job.id)
+    .eq("status", "processing")
+    .eq("claim_token", job.claim_token)
+    .select("id")
+    .maybeSingle<{ id: string }>();
 
   if (error) {
     throw new Error(error.message);
   }
 
+  if (!data) {
+    return { outcome: "lease_lost" as const };
+  }
+
   const { error: paperError } = await supabase
     .from("papers")
     .update({
-      processing_status: "pending",
+      processing_status: terminal ? "failed" : "pending",
       processing_error: errorMessage,
-      updated_at: new Date().toISOString(),
+      updated_at: updatedAt,
     })
     .eq("id", job.paper_id);
 
@@ -166,7 +195,7 @@ async function markJobFailed(
     throw new Error(paperError.message);
   }
 
-  return runAfter.toISOString();
+  return disposition;
 }
 
 export async function processPaperProcessingJobs(
@@ -182,6 +211,8 @@ export async function processPaperProcessingJobs(
     status: string;
     nextRunAfter?: string;
     error?: string;
+    generationRunId?: string;
+    reportEmailStatus?: string;
   }> = [];
 
   for (let index = 0; index < limit; index += 1) {
@@ -200,16 +231,21 @@ export async function processPaperProcessingJobs(
         paperId: job.paper_id,
         arxivId: job.arxiv_id,
         attempt: job.attempts,
+        maxAttempts: job.max_attempts,
       },
     });
 
     const result = await processPaper(supabase, job.paper_id, job.arxiv_id);
+    let resultStatus: string;
     let nextRunAfter: string | undefined;
 
     if (result.status === "completed") {
-      await markJobCompleted(supabase, job.id);
+      const finalized = await markJobCompleted(supabase, job);
+      resultStatus = finalized ? "completed" : "lease_lost";
       await logSystemAuditEvent(supabase, {
-        action: "paper_processing_job_completed",
+        action: finalized
+          ? "paper_processing_job_completed"
+          : "paper_processing_job_lease_lost",
         resourceType: "paper_processing_job",
         resourceId: job.id,
         metadata: {
@@ -217,16 +253,33 @@ export async function processPaperProcessingJobs(
           paperId: job.paper_id,
           arxivId: job.arxiv_id,
           attempt: job.attempts,
+          maxAttempts: job.max_attempts,
+          generationRunId: result.generationRunId,
+          reportEmailStatus: result.reportEmail.status,
         },
       });
     } else {
-      nextRunAfter = await markJobFailed(
+      const disposition = await markJobFailed(
         supabase,
         job,
         result.error ?? "Unknown processing error.",
+        result.retryable,
       );
+      nextRunAfter =
+        disposition.outcome === "retry"
+          ? disposition.nextRunAfter
+          : undefined;
+      resultStatus =
+        disposition.outcome === "retry"
+          ? "retry_scheduled"
+          : disposition.outcome;
       await logSystemAuditEvent(supabase, {
-        action: "paper_processing_job_retry_scheduled",
+        action:
+          disposition.outcome === "retry"
+            ? "paper_processing_job_retry_scheduled"
+            : disposition.outcome === "failed"
+              ? "paper_processing_job_failed"
+              : "paper_processing_job_lease_lost",
         resourceType: "paper_processing_job",
         resourceId: job.id,
         metadata: {
@@ -234,7 +287,13 @@ export async function processPaperProcessingJobs(
           paperId: job.paper_id,
           arxivId: job.arxiv_id,
           attempt: job.attempts,
+          maxAttempts: job.max_attempts,
           nextRunAfter,
+          retryable: result.retryable,
+          generationRunId: result.generationRunId,
+          ...(disposition.outcome === "failed"
+            ? { reason: disposition.reason }
+            : {}),
           error: result.error ?? "Unknown processing error.",
         },
       });
@@ -244,9 +303,15 @@ export async function processPaperProcessingJobs(
       jobId: job.id,
       paperId: job.paper_id,
       arxivId: job.arxiv_id,
-      status: result.status,
+      status: resultStatus,
       ...(nextRunAfter ? { nextRunAfter } : {}),
       ...(result.error ? { error: result.error } : {}),
+      ...(result.generationRunId
+        ? { generationRunId: result.generationRunId }
+        : {}),
+      ...(result.status === "completed"
+        ? { reportEmailStatus: result.reportEmail.status }
+        : {}),
     });
   }
 

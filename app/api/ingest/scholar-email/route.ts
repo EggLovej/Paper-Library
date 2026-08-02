@@ -1,5 +1,6 @@
 import { extractScholarInboxPaperUrls } from "@/lib/scholar-email";
 import { processPaperProcessingJobs } from "@/lib/jobs/paper-processing-jobs";
+import { runScholarEmailPaperPipeline } from "@/lib/papers/scholar-email-pipeline";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import {
@@ -210,47 +211,26 @@ export async function POST(request: Request) {
   });
 
   try {
-    const results = [];
-
-    for (const paperUrl of paperUrls) {
-      results.push(
-        await submitPaperUrl(supabase, paperUrl, {
+    const autoProcessLimit = getAutoProcessLimit();
+    const pipeline = await runScholarEmailPaperPipeline({
+      paperUrls,
+      autoProcessLimit,
+      submitPaper: (paperUrl) =>
+        submitPaperUrl(supabase, paperUrl, {
           auditSource: "gmail_app_script",
           sourceMessageId: messageId,
         }),
-      );
-    }
+      processJobs: (limit) =>
+        processPaperProcessingJobs(supabase, limit, {
+          source: "gmail_app_script",
+        }),
+    });
 
     await updateMessageStatus({
       rowId: messageRow.id,
       status: "completed",
       paperUrls,
     });
-
-    const queuedCount = results.filter(
-      (result) =>
-        result.status === "accepted" || result.status === "already_exists",
-    ).length;
-    const autoProcessLimit = getAutoProcessLimit();
-    let processingResults: Awaited<
-      ReturnType<typeof processPaperProcessingJobs>
-    > = [];
-    let processingError: string | null = null;
-
-    if (autoProcessLimit > 0) {
-      try {
-        processingResults = await processPaperProcessingJobs(
-          supabase,
-          autoProcessLimit,
-          { source: "gmail_app_script" },
-        );
-      } catch (error) {
-        processingError =
-          error instanceof Error
-            ? error.message
-            : "The queued papers could not be summarized automatically.";
-      }
-    }
 
     await logAdminAuditEvent(supabase, request, {
       action: "gmail_ingest_completed",
@@ -261,10 +241,10 @@ export async function POST(request: Request) {
         messageId,
         threadId,
         paperUrlsFound: paperUrls.length,
-        papersQueued: queuedCount,
+        papersQueued: pipeline.papersQueued,
         autoProcessLimit,
-        papersProcessed: processingResults.length,
-        processingError,
+        papersProcessed: pipeline.processingResults.length,
+        processingError: pipeline.processingError,
       },
     });
 
@@ -273,12 +253,12 @@ export async function POST(request: Request) {
       messageId,
       threadId,
       paperUrlsFound: paperUrls.length,
-      papersQueued: queuedCount,
+      papersQueued: pipeline.papersQueued,
       autoProcessLimit,
-      papersProcessed: processingResults.length,
-      processingResults,
-      processingError,
-      results,
+      papersProcessed: pipeline.processingResults.length,
+      processingResults: pipeline.processingResults,
+      processingError: pipeline.processingError,
+      results: pipeline.submissions,
     });
   } catch (error) {
     await updateMessageStatus({

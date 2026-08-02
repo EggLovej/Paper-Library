@@ -21,6 +21,7 @@ type PaperProcessingJobRow = {
   paper_id: string;
   status: string;
   attempts: number;
+  max_attempts: number;
   run_after: string | null;
   locked_at: string | null;
   completed_at: string | null;
@@ -55,7 +56,7 @@ const PUBLIC_PAPER_COLUMNS = [
 const ADMIN_PAPER_COLUMNS = `${PUBLIC_PAPER_COLUMNS}, processing_error, source, source_paper_id, source_message_id, report_email_sent_at, report_email_error`;
 
 const PUBLIC_JOB_COLUMNS =
-  "id, paper_id, status, attempts, run_after, locked_at, completed_at, created_at, updated_at";
+  "id, paper_id, status, attempts, max_attempts, run_after, locked_at, completed_at, created_at, updated_at";
 
 const ADMIN_JOB_COLUMNS = `${PUBLIC_JOB_COLUMNS}, last_error`;
 

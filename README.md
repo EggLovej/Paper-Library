@@ -14,6 +14,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Resolves Scholar Inbox links without leaking private `sha_key` values.
 - Queues papers in Supabase and processes ready jobs with retry/backoff.
 - Summarizes papers with Gemini: overview, contributions, prior-work delta, and project ideas.
+- Records versioned summary generation runs for local MLflow quality evaluation.
 - Sends one Resend report email per paper with signed verdict links.
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
 - Lets the curator rate papers, save project ideas, delete/reprocess/retry papers, and resend failed report emails.
@@ -64,14 +65,36 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 
 ## Database
 
-Run `supabase/schema.sql` in your Supabase project. It defines:
+The database is managed through ordered migrations in `supabase/migrations/`.
+The baseline migration is safe both for a fresh local database and for the
+existing populated Supabase project. It defines:
 
 - `papers`
 - `paper_processing_jobs`
+- `paper_generation_runs`
 - `gmail_ingested_messages`
 - `saved_project_ideas`
 - login rate-limit/audit tables
 - `admin_audit_events`, currently used as the append-only activity log
+
+Initialize or rebuild the local database with:
+
+```bash
+npx supabase start
+npx supabase db reset
+```
+
+The baseline was applied to the existing project on 2026-08-02. To verify local
+and remote migration history before future changes:
+
+```bash
+npx supabase link --project-ref your-project-ref
+npx supabase migration list
+```
+
+The applied baseline preserved existing rows, added validated numeric
+invariants, and made the server-only Supabase access model explicit. See
+`supabase/README.md` for the migration workflow.
 
 ## Gmail Ingest
 
@@ -92,6 +115,51 @@ save your deployed app URL and the same secret in the extension options.
 It tries to show a right-edge **Sieve** button on arXiv pages and also includes a
 toolbar popup fallback for Chrome PDF viewer pages.
 
+## Summary Quality Evaluation
+
+ArXiv Sieve records best-effort generation metadata whenever a paper is summarized:
+prompt version, prompt text, production model, structured output, latency, status,
+and error. This powers local/offline MLflow evaluation without putting MLflow in
+the production request path.
+
+The release gate runs the exact production prompt and default model against a
+fixed five-paper corpus, judges each result against its PDF, and fails when an
+aggregate threshold regresses. The corpus covers architectural, mechanistic,
+mathematical, systems, and limited-evidence papers from the real library.
+
+Install the pinned evaluator dependencies:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r evals/requirements.txt
+```
+
+Run the fixed regression gate:
+
+```bash
+npm run eval:summary
+```
+
+Results are written to `artifacts/summary-eval.json`. GitHub Actions runs the
+same gate whenever the production prompt, default model, generation code, or
+evaluator changes. See `evals/README.md` for the change protocol and threshold
+policy.
+
+To inspect recent completed production generations in MLflow, start a local
+server and run:
+
+```bash
+mlflow server --host 127.0.0.1 --port 5000
+npm run eval:summary:recent
+```
+
+The evaluator uses a temperature-zero Gemini judge, logs aggregate metrics and
+per-generation results, and can create MLflow traces with judge feedback. Use
+`--latest-per-paper` with the recent-runs command to deduplicate papers. Paper
+ratings are carried only as curator-interest context for production-run analysis;
+they never enter the judge prompt or the quality gate.
+
 ## Intentional Non-Features
 
 - Scholar Inbox rating sync is not implemented yet because there is no stable public rating-write API. The practical fallback is to open Scholar Inbox links manually when you want to update recommendation training there.
@@ -103,9 +171,14 @@ toolbar popup fallback for Chrome PDF viewer pages.
 npm run lint
 npm run build
 npm test
+npm run test:eval
+npx supabase db reset
 ```
 
-The tests are HTTP smoke tests against the real Next API routes. They intentionally run without Supabase credentials to verify auth boundaries and configuration failures.
+The tests include HTTP smoke tests against the real Next API routes, queue and
+generation-tracking contracts, an ingest-to-processing-to-report workflow test,
+and deterministic evaluation-policy tests. HTTP smoke tests intentionally run
+without Supabase credentials to verify auth boundaries and configuration failures.
 
 ## Why It Exists
 

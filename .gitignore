@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/.venv
 /.pnp
 .pnp.*
 .yarn/*
@@ -12,6 +13,16 @@
 
 # testing
 /coverage
+/artifacts
+
+# python
+__pycache__/
+*.py[cod]
+
+# local mlflow
+/mlruns
+/mlartifacts
+/mlflow.db
 
 # next.js
 /.next/

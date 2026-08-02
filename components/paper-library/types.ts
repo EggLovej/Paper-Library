@@ -143,6 +143,7 @@ export type PaperProcessingJob = {
   paper_id: string;
   status: string;
   attempts: number;
+  max_attempts?: number;
   run_after?: string | null;
   locked_at?: string | null;
   completed_at?: string | null;

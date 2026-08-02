@@ -15,6 +15,7 @@ type PaperProcessingJobRow = {
   paper_id: string;
   status: string;
   attempts: number;
+  max_attempts: number;
   run_after: string | null;
   locked_at: string | null;
   completed_at: string | null;
@@ -24,7 +25,7 @@ type PaperProcessingJobRow = {
 };
 
 const LATEST_JOB_COLUMNS =
-  "id, paper_id, status, attempts, run_after, locked_at, completed_at, last_error, created_at, updated_at";
+  "id, paper_id, status, attempts, max_attempts, run_after, locked_at, completed_at, last_error, created_at, updated_at";
 
 function validateQueueMode(mode: QueueMode, paper: QueueablePaperRow) {
   if (mode === "retry" && paper.processing_status !== "failed") {

@@ -1,0 +1,24 @@
+{
+  "recordedAt": "2026-08-02T13:59:51Z",
+  "datasetId": "summary-quality-v1",
+  "evaluatorVersion": "summary-quality-v1",
+  "thresholdVersion": "summary-quality-v1",
+  "promptVersion": "summary-v1",
+  "promptFingerprint": "f7bafca27253899a86c87dd9567030e624d236bf6e5446fd102e3d37272d52e0",
+  "generationModel": "gemini-2.5-flash",
+  "judgeModel": "gemini-3.5-flash",
+  "papersEvaluated": 5,
+  "metrics": {
+    "deterministic_pass_rate": 1.0,
+    "avg_faithfulness": 5.0,
+    "avg_overview_quality": 5.0,
+    "avg_contribution_quality": 5.0,
+    "avg_prior_work_delta_quality": 5.0,
+    "avg_project_idea_usefulness": 4.8,
+    "avg_overall_quality": 5.0,
+    "flag_rate_hallucination_risk": 0.0,
+    "flag_rate_too_generic": 0.0,
+    "flag_rate_missing_core_contribution": 0.0,
+    "papers_failed": 0.0
+  }
+}

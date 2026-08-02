@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.mjs",
+    "test:eval": ".venv/bin/python -m unittest evals/test_summary_eval_core.py",
+    "eval:summary": ".venv/bin/python evals/run_summary_eval.py --output artifacts/summary-eval.json",
+    "eval:summary:recent": ".venv/bin/python evals/run_summary_eval.py --recent-runs --limit 20 --log-mlflow"
   },
   "dependencies": {
     "@google/genai": "^2.7.0",
@@ -24,6 +27,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "supabase": "2.111.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

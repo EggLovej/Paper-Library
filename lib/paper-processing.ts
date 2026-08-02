@@ -1,27 +1,23 @@
 import { GoogleGenAI } from "@google/genai";
 
+import generationConfig from "@/config/paper-generation.json";
+
 import { logSystemAuditEvent } from "./auth/audit";
 import { sendPaperReportEmail } from "./email/paper-report";
 import { formatModelName } from "./model-names";
+import { recordPaperGenerationRun } from "./paper-generation-runs";
+import {
+  classifyPaperProcessingError,
+  PermanentPaperProcessingError,
+  RetryablePaperProcessingError,
+} from "./paper-processing-errors";
+import {
+  PAPER_SUMMARY_PROMPT_TEXT,
+  PAPER_SUMMARY_PROMPT_VERSION,
+  PAPER_SUMMARY_RESPONSE_SCHEMA,
+  type PaperSummary,
+} from "./paper-summary-prompt";
 import type { SupabaseServerClient } from "./supabase/server";
-
-type PaperSummary = {
-  title: string | null;
-  authors: string[];
-  abstract: string | null;
-  overview: string;
-  overview_easy: string;
-  overview_caveman: string;
-  main_contributions: string;
-  main_contributions_easy: string;
-  main_contributions_caveman: string;
-  prior_work_delta: string;
-  prior_work_delta_easy: string;
-  prior_work_delta_caveman: string;
-  project_ideas: string[];
-};
-
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 
 export function getGeminiApiKey() {
   return (
@@ -33,7 +29,7 @@ export function getGeminiApiKey() {
 }
 
 export function getGeminiModel() {
-  return process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
+  return process.env.GEMINI_MODEL ?? generationConfig.defaultModel;
 }
 
 function parseJsonResponse(text?: string) {
@@ -55,7 +51,7 @@ async function summarizePaper(arxivId: string) {
   const apiKey = getGeminiApiKey();
 
   if (!apiKey) {
-    throw new Error(
+    throw new PermanentPaperProcessingError(
       "Gemini is not configured. Add GEMINI_API_KEY to .env.local.",
     );
   }
@@ -63,7 +59,18 @@ async function summarizePaper(arxivId: string) {
   const pdfResponse = await fetch(`https://arxiv.org/pdf/${arxivId}`);
 
   if (!pdfResponse.ok) {
-    throw new Error(`Could not fetch arXiv PDF (${pdfResponse.status}).`);
+    const message = `Could not fetch arXiv PDF (${pdfResponse.status}).`;
+
+    if (
+      pdfResponse.status === 408 ||
+      pdfResponse.status === 425 ||
+      pdfResponse.status === 429 ||
+      pdfResponse.status >= 500
+    ) {
+      throw new RetryablePaperProcessingError(message);
+    }
+
+    throw new PermanentPaperProcessingError(message);
   }
 
   const pdfBuffer = Buffer.from(await pdfResponse.arrayBuffer());
@@ -80,59 +87,12 @@ async function summarizePaper(arxivId: string) {
         },
       },
       {
-        text:
-          "Read this research paper and return only JSON with these fields: " +
-          "title, authors, abstract, overview, overview_easy, overview_caveman, " +
-          "main_contributions, main_contributions_easy, main_contributions_caveman, " +
-          "prior_work_delta, prior_work_delta_easy, prior_work_delta_caveman, project_ideas. " +
-          "Keep normal fields concise but specific. Easy fields should use simpler language for a smart non-specialist. " +
-          "Caveman fields should be extremely plain and blunt, using short sentences and no jargon. " +
-          "Return 1-2 project ideas as an array. If a string field is unavailable, use an empty string.",
+        text: PAPER_SUMMARY_PROMPT_TEXT,
       },
     ],
     config: {
       responseMimeType: "application/json",
-      responseJsonSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          title: { type: "string" },
-          authors: {
-            type: "array",
-            items: { type: "string" },
-          },
-          abstract: { type: "string" },
-          overview: { type: "string" },
-          overview_easy: { type: "string" },
-          overview_caveman: { type: "string" },
-          main_contributions: { type: "string" },
-          main_contributions_easy: { type: "string" },
-          main_contributions_caveman: { type: "string" },
-          prior_work_delta: { type: "string" },
-          prior_work_delta_easy: { type: "string" },
-          prior_work_delta_caveman: { type: "string" },
-          project_ideas: {
-            type: "array",
-            items: { type: "string" },
-            maxItems: 2,
-          },
-        },
-        required: [
-          "title",
-          "authors",
-          "abstract",
-          "overview",
-          "overview_easy",
-          "overview_caveman",
-          "main_contributions",
-          "main_contributions_easy",
-          "main_contributions_caveman",
-          "prior_work_delta",
-          "prior_work_delta_easy",
-          "prior_work_delta_caveman",
-          "project_ideas",
-        ],
-      },
+      responseJsonSchema: PAPER_SUMMARY_RESPONSE_SCHEMA,
     },
   });
 
@@ -156,8 +116,28 @@ export async function processPaper(
     })
     .eq("id", paperId);
 
+  const generationStartedAt = Date.now();
+  let generationSucceeded = false;
+  let generationRunId: string | null = null;
+  let model = getGeminiModel();
+
   try {
-    const { model, summary } = await summarizePaper(arxivId);
+    const generation = await summarizePaper(arxivId);
+    const summary = generation.summary;
+    model = generation.model;
+    generationSucceeded = true;
+
+    const generationRun = await recordPaperGenerationRun(supabase, {
+      paperId,
+      arxivId,
+      model,
+      promptVersion: PAPER_SUMMARY_PROMPT_VERSION,
+      promptText: PAPER_SUMMARY_PROMPT_TEXT,
+      status: "completed",
+      output: summary,
+      latencyMs: Date.now() - generationStartedAt,
+    });
+    generationRunId = generationRun.runId;
 
     const { error } = await supabase
       .from("papers")
@@ -186,6 +166,11 @@ export async function processPaper(
       throw new Error(error.message);
     }
 
+    let reportEmail:
+      | { status: "sent"; id: string | null }
+      | { status: "skipped" }
+      | { status: "failed"; error: string } = { status: "skipped" };
+
     try {
       const emailResult = await sendPaperReportEmail({
         paperId,
@@ -202,6 +187,7 @@ export async function processPaper(
       });
 
       if (emailResult.status === "sent") {
+        reportEmail = { status: "sent", id: emailResult.id ?? null };
         await supabase
           .from("papers")
           .update({
@@ -223,6 +209,7 @@ export async function processPaper(
           },
         });
       } else {
+        reportEmail = { status: "skipped" };
         await logSystemAuditEvent(supabase, {
           action: "paper_report_email_skipped",
           resourceType: "paper",
@@ -240,6 +227,7 @@ export async function processPaper(
         emailError instanceof Error
           ? emailError.message
           : "Unknown email error.";
+      reportEmail = { status: "failed", error: emailErrorMessage };
 
       await supabase
         .from("papers")
@@ -262,10 +250,29 @@ export async function processPaper(
       });
     }
 
-    return { status: "completed", summary };
+    return {
+      status: "completed" as const,
+      summary,
+      generationRunId,
+      reportEmail,
+    };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown processing error.";
+    const failure = classifyPaperProcessingError(error);
+    const message = failure.message;
+
+    if (!generationSucceeded) {
+      const generationRun = await recordPaperGenerationRun(supabase, {
+        paperId,
+        arxivId,
+        model,
+        promptVersion: PAPER_SUMMARY_PROMPT_VERSION,
+        promptText: PAPER_SUMMARY_PROMPT_TEXT,
+        status: "failed",
+        latencyMs: Date.now() - generationStartedAt,
+        error: message,
+      });
+      generationRunId = generationRun.runId;
+    }
 
     await supabase
       .from("papers")
@@ -275,6 +282,11 @@ export async function processPaper(
       })
       .eq("id", paperId);
 
-    return { status: "failed", error: message };
+    return {
+      status: "failed" as const,
+      error: message,
+      retryable: failure.retryable,
+      generationRunId,
+    };
   }
 }

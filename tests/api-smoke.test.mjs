@@ -295,3 +295,25 @@ test("signed email rating route records an email-link audit event", async () => 
   assert.match(routeSource, /resourceType:\s*"paper"/);
   assert.match(routeSource, /source:\s*"email_link"/);
 });
+
+test("paper processing records versioned generation runs best-effort", async () => {
+  const processingSource = await readFile("lib/paper-processing.ts", "utf8");
+  const promptSource = await readFile("lib/paper-summary-prompt.ts", "utf8");
+  const promptConfig = JSON.parse(
+    await readFile("config/paper-summary.json", "utf8"),
+  );
+  const generationRunSource = await readFile(
+    "lib/paper-generation-runs.ts",
+    "utf8",
+  );
+
+  assert.equal(promptConfig.version, "summary-v1");
+  assert.match(promptSource, /summaryConfig\.version/);
+  assert.match(processingSource, /recordPaperGenerationRun/);
+  assert.match(processingSource, /status:\s*"completed"/);
+  assert.match(processingSource, /status:\s*"failed"/);
+  assert.match(processingSource, /promptVersion:\s*PAPER_SUMMARY_PROMPT_VERSION/);
+  assert.match(processingSource, /model\s*=\s*getGeminiModel\(\)/);
+  assert.match(generationRunSource, /console\.warn/);
+  assert.match(generationRunSource, /runId:\s*data\.id/);
+});

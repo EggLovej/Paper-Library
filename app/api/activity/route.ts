@@ -23,6 +23,7 @@ type ActivityJobRow = {
   arxiv_id: string;
   status: string;
   attempts: number;
+  max_attempts: number;
   run_after: string | null;
   locked_at: string | null;
   completed_at: string | null;
@@ -96,6 +97,7 @@ const JOB_COLUMNS = `
   arxiv_id,
   status,
   attempts,
+  max_attempts,
   run_after,
   locked_at,
   completed_at,

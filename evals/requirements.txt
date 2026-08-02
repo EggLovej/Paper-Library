@@ -1,0 +1,4 @@
+google-genai==2.9.0
+mlflow==3.14.0
+python-dotenv==1.2.2
+supabase==2.31.0

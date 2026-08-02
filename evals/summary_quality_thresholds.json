@@ -1,0 +1,19 @@
+{
+  "version": "summary-quality-v1",
+  "minimums": {
+    "papers_evaluated": 5.0,
+    "deterministic_pass_rate": 1.0,
+    "avg_faithfulness": 4.0,
+    "avg_overview_quality": 3.8,
+    "avg_contribution_quality": 3.6,
+    "avg_prior_work_delta_quality": 3.4,
+    "avg_project_idea_usefulness": 3.2,
+    "avg_overall_quality": 3.6
+  },
+  "maximums": {
+    "papers_failed": 0.0,
+    "flag_rate_hallucination_risk": 0.0,
+    "flag_rate_too_generic": 0.2,
+    "flag_rate_missing_core_contribution": 0.2
+  }
+}
