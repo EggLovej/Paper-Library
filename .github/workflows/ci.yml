@@ -96,6 +96,14 @@ jobs:
         run: npx supabase test db
       - name: Lint the public database schema
         run: npx supabase db lint --local --schema public --level warning --fail-on error
+      - name: Mirror the pinned type-generator image
+        env:
+          POSTGRES_META_VERSION: v0.96.6
+        run: |
+          docker pull "ghcr.io/supabase/postgres-meta:${POSTGRES_META_VERSION}"
+          docker tag \
+            "ghcr.io/supabase/postgres-meta:${POSTGRES_META_VERSION}" \
+            "public.ecr.aws/supabase/postgres-meta:${POSTGRES_META_VERSION}"
       - name: Verify generated database types
         run: npm run db:types:check
       - name: Stop the local Supabase stack

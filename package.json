@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "typecheck": "next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "npm run build && npm run test:unit",
     "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:browser": "npm run build && playwright test",
