@@ -1,7 +1,7 @@
-import { normalizeArxivUrl, type NormalizedArxivPaper } from "@/lib/arxiv";
-import { logSystemAuditEvent } from "@/lib/auth/audit";
-import { resolveScholarInboxPaperUrl } from "@/lib/scholar-inbox";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { normalizeArxivUrl, type NormalizedArxivPaper } from "../arxiv.ts";
+import { logSystemAuditEvent } from "../auth/audit.ts";
+import { resolveScholarInboxPaperUrl } from "../scholar-inbox.ts";
+import type { SupabaseServerClient } from "../supabase/server.ts";
 
 type ResolvedSubmittedPaper = NormalizedArxivPaper & {
   source?: "scholar_inbox";

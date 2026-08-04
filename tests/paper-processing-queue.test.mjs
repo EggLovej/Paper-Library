@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { getPaperProcessingFailureDisposition } from "../lib/jobs/paper-processing-policy.ts";
@@ -105,22 +104,5 @@ test("processing API results do not expose internal failure messages", () => {
       error: "Paper processing did not complete.",
       errorCode: "UPSTREAM_TIMEOUT",
     },
-  );
-});
-
-test("database claim atomically recovers stale locks and fences workers", async () => {
-  const migration = await readFile(
-    "supabase/migrations/20260802131030_queue_terminal_failure_semantics.sql",
-    "utf8",
-  );
-
-  assert.match(migration, /for update skip locked/i);
-  assert.match(migration, /jobs\.attempts < jobs\.max_attempts/i);
-  assert.match(migration, /jobs\.locked_at < p_stale_before/i);
-  assert.match(migration, /status = 'failed'[\s\S]+attempts >= jobs\.max_attempts/i);
-  assert.match(migration, /claim_token = gen_random_uuid\(\)/i);
-  assert.match(
-    migration,
-    /revoke execute[\s\S]+from public, anon, authenticated/i,
   );
 });

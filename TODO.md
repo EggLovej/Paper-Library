@@ -189,15 +189,15 @@ Relevant files:
 
 ### Replace structural tests with behavioral tests
 
-- [ ] Remove tests that only regex source files for expected implementation text.
-- [ ] Test generation-run recording and audit events by executing the relevant
+- [x] Remove tests that only regex source files for expected implementation text.
+- [x] Test generation-run recording and audit events by executing the relevant
       behavior through controlled collaborators.
-- [ ] Add a real local-database integration test covering ingest, submission,
+- [x] Add a real local-database integration test covering ingest, submission,
       claim, processing result persistence, job finalization, and audit history.
-- [ ] Add failure-path tests for partial database failures, concurrent enqueueing,
+- [x] Add failure-path tests for partial database failures, concurrent enqueueing,
       lost leases, duplicate delivery, invalid/expired action tokens, and upstream
       timeouts.
-- [ ] Retain the existing browser accessibility and responsive-layout coverage.
+- [x] Retain the existing browser accessibility and responsive-layout coverage.
 
 Acceptance criteria:
 

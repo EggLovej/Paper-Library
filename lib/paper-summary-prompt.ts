@@ -1,4 +1,4 @@
-import summaryConfig from "@/config/paper-summary.json";
+import summaryConfig from "../config/paper-summary.json" with { type: "json" };
 
 export type PaperSummary = {
   title: string | null;

@@ -1,31 +1,31 @@
 import { GoogleGenAI } from "@google/genai";
 
-import generationConfig from "@/config/paper-generation.json";
+import generationConfig from "../config/paper-generation.json" with { type: "json" };
 
-import { logSystemAuditEvent } from "./auth/audit";
+import { logSystemAuditEvent } from "./auth/audit.ts";
 import {
   ReportEmailDeliveryError,
   sendPaperReportEmail,
-} from "./email/paper-report";
+} from "./email/paper-report.ts";
 import {
   fetchExternalResource,
   invalidExternalResponseError,
   runExternalOperation,
-} from "./external-request";
-import { getSanitizedErrorDiagnostic } from "./errors";
-import { formatModelName } from "./model-names";
-import { recordPaperGenerationRun } from "./paper-generation-runs";
+} from "./external-request.ts";
+import { getSanitizedErrorDiagnostic } from "./errors.ts";
+import { formatModelName } from "./model-names.ts";
+import { recordPaperGenerationRun } from "./paper-generation-runs.ts";
 import {
   classifyPaperProcessingError,
   PermanentPaperProcessingError,
-} from "./paper-processing-errors";
+} from "./paper-processing-errors.ts";
 import {
   PAPER_SUMMARY_PROMPT_TEXT,
   PAPER_SUMMARY_PROMPT_VERSION,
   PAPER_SUMMARY_RESPONSE_SCHEMA,
   type PaperSummary,
-} from "./paper-summary-prompt";
-import type { SupabaseServerClient } from "./supabase/server";
+} from "./paper-summary-prompt.ts";
+import type { SupabaseServerClient } from "./supabase/server.ts";
 
 export const ARXIV_PDF_TIMEOUT_MS = 30_000;
 export const ARXIV_PDF_MAX_BYTES = 20 * 1024 * 1024;
@@ -137,9 +137,11 @@ export type PaperProcessingLease = {
   claimToken: string;
 };
 
-type PaperProcessingCollaborators = {
+export type PaperProcessingCollaborators = {
   summarize?: typeof summarizePaper;
   sendReport?: typeof sendPaperReportEmail;
+  recordGeneration?: typeof recordPaperGenerationRun;
+  logAudit?: typeof logSystemAuditEvent;
   signal?: AbortSignal;
 };
 
@@ -355,7 +357,9 @@ export async function processPaper(
       summary = generation.summary;
       model = generation.model;
 
-      const generationRun = await recordPaperGenerationRun(supabase, {
+      const generationRun = await (
+        collaborators.recordGeneration ?? recordPaperGenerationRun
+      )(supabase, {
         jobId: lease.jobId,
         claimToken: lease.claimToken,
         paperId,
@@ -446,7 +450,7 @@ export async function processPaper(
 
           reportEmail = { status: "sent", id: emailResult.id ?? null };
 
-          await logSystemAuditEvent(supabase, {
+          await (collaborators.logAudit ?? logSystemAuditEvent)(supabase, {
             action: "paper_report_email_sent",
             resourceType: "paper",
             resourceId: paperId,
@@ -468,7 +472,7 @@ export async function processPaper(
           }
 
           reportEmail = { status: "skipped" };
-          await logSystemAuditEvent(supabase, {
+          await (collaborators.logAudit ?? logSystemAuditEvent)(supabase, {
             action: "paper_report_email_skipped",
             resourceType: "paper",
             resourceId: paperId,
@@ -500,7 +504,7 @@ export async function processPaper(
           ? { status: "unknown", error: emailErrorMessage }
           : { status: "failed", error: emailErrorMessage };
 
-        await logSystemAuditEvent(supabase, {
+        await (collaborators.logAudit ?? logSystemAuditEvent)(supabase, {
           action: deliveryUnknown
             ? "paper_report_email_delivery_unknown"
             : "paper_report_email_failed",
@@ -557,7 +561,9 @@ export async function processPaper(
     const diagnostic = getSanitizedErrorDiagnostic(error);
 
     if (generationStarted && !generationRunId) {
-      const generationRun = await recordPaperGenerationRun(supabase, {
+      const generationRun = await (
+        collaborators.recordGeneration ?? recordPaperGenerationRun
+      )(supabase, {
         jobId: lease.jobId,
         claimToken: lease.claimToken,
         paperId,

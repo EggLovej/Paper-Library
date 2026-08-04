@@ -3,7 +3,7 @@ import {
   invalidJsonResponse,
   missingSupabaseResponse,
 } from "@/lib/api/responses";
-import { logAdminAuditEvent } from "@/lib/auth/audit";
+import { logEmailRatingActionAuditEvent } from "@/lib/auth/audit";
 import {
   isPaperRating,
   PAPER_RATING_LABELS,
@@ -287,15 +287,10 @@ export async function POST(
       : Response.json({ error: message }, { status: 400 });
   }
 
-  await logAdminAuditEvent(supabase, request, {
-    action: "paper_rating_updated",
-    resourceType: "paper",
-    resourceId: id,
-    metadata: {
-      rating: result.rating,
-      source: "email_link",
-      actionNonce: verification.nonce,
-    },
+  await logEmailRatingActionAuditEvent(supabase, request, {
+    paperId: id,
+    rating: result.rating,
+    actionNonce: verification.nonce,
   });
 
   if (asHtml) {

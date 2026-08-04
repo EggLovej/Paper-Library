@@ -1,10 +1,13 @@
-import { logSystemAuditEvent } from "@/lib/auth/audit";
-import { processPaper } from "@/lib/paper-processing";
-import type { Tables } from "@/lib/supabase/database.types";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { logSystemAuditEvent } from "../auth/audit.ts";
+import {
+  processPaper,
+  type PaperProcessingCollaborators,
+} from "../paper-processing.ts";
+import type { Tables } from "../supabase/database.types.ts";
+import type { SupabaseServerClient } from "../supabase/server.ts";
 
-import { getPaperProcessingFailureDisposition } from "./paper-processing-policy";
-import type { PaperProcessingJobResult } from "./paper-processing-result";
+import { getPaperProcessingFailureDisposition } from "./paper-processing-policy.ts";
+import type { PaperProcessingJobResult } from "./paper-processing-result.ts";
 
 type PaperProcessingJob = Pick<
   Tables<"paper_processing_jobs">,
@@ -17,6 +20,7 @@ type PaperProcessingJob = Pick<
 type ProcessPaperProcessingJobsOptions = {
   source?: string;
   signal?: AbortSignal;
+  processing?: PaperProcessingCollaborators;
 };
 
 async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
@@ -139,6 +143,7 @@ export async function processPaperProcessingJobs(
       arxivId: job.arxiv_id,
       claimToken: job.claim_token,
     }, {
+      ...options.processing,
       signal: options.signal,
     });
     let resultStatus: string;

@@ -94,6 +94,8 @@ jobs:
         run: npx supabase db reset
       - name: Run pgTAP database tests
         run: npx supabase test db
+      - name: Run application-database integration tests
+        run: npm run test:db-integration
       - name: Lint the public database schema
         run: npx supabase db lint --local --schema public --level warning --fail-on error
       - name: Mirror the pinned type-generator image

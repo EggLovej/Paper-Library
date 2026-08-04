@@ -1,7 +1,7 @@
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import type { Json } from "@/lib/supabase/database.types";
 
-import { getRequestIp, getRequestUserAgent } from "./request-metadata";
+import { getRequestIp, getRequestUserAgent } from "./request-metadata.ts";
 
 type AuditEvent = {
   action: string;
@@ -55,4 +55,25 @@ export async function logSystemAuditEvent(
   event: AuditEvent,
 ) {
   return insertAuditEvent(supabase, event);
+}
+
+export async function logEmailRatingActionAuditEvent(
+  supabase: SupabaseServerClient | null,
+  request: Request,
+  input: {
+    paperId: string;
+    rating: string | null;
+    actionNonce: string;
+  },
+) {
+  return logAdminAuditEvent(supabase, request, {
+    action: "paper_rating_updated",
+    resourceType: "paper",
+    resourceId: input.paperId,
+    metadata: {
+      rating: input.rating,
+      source: "email_link",
+      actionNonce: input.actionNonce,
+    },
+  });
 }

@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "test": "npm run build && npm run test:unit",
     "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:db-integration": "node --experimental-strip-types --test tests/database/*.test.mjs",
     "test:browser": "npm run build && playwright test",
     "test:eval": "python3 -m unittest evals/test_summary_eval_core.py",
     "db:types": "node scripts/generate-database-types.mjs",
@@ -33,6 +34,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "pg": "8.16.3",
     "supabase": "2.111.0",
     "tailwindcss": "^4",
     "typescript": "^5"
