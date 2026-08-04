@@ -86,8 +86,10 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install locked dependencies
         run: npm ci
-      - name: Start a fresh local Supabase stack
-        run: npx supabase start
+      - name: Start the database-only Supabase stack
+        run: >-
+          npx supabase start -x
+          gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
       - name: Replay every migration from an empty database
         run: npx supabase db reset
       - name: Run pgTAP database tests
