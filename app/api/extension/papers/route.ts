@@ -1,4 +1,10 @@
-import { getNonEmptyString, invalidJsonResponse } from "@/lib/api/responses";
+import {
+  getNonEmptyString,
+  getSafeApiError,
+  invalidJsonResponse,
+  missingSupabaseResponse,
+} from "@/lib/api/responses";
+import { isBearerTokenAuthorized } from "@/lib/auth/admin";
 import { logSystemAuditEvent } from "@/lib/auth/audit";
 import { isPaperRating, type PaperRating } from "@/lib/paper-ratings";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
@@ -49,15 +55,6 @@ function jsonResponse(
   });
 }
 
-function isAuthorized(request: Request) {
-  const secret = process.env.EXTENSION_API_SECRET;
-  const bearerToken = request.headers
-    .get("authorization")
-    ?.replace(/^Bearer\s+/i, "");
-
-  return Boolean(secret) && bearerToken === secret;
-}
-
 async function applyInitialRating({
   paperId,
   rating,
@@ -68,7 +65,7 @@ async function applyInitialRating({
   const supabase = createSupabaseServerClient();
 
   if (!supabase) {
-    return { error: "Supabase is not configured." };
+    return { error: new Error("Supabase client is unavailable.") };
   }
 
   const { data, error } = await supabase
@@ -79,14 +76,14 @@ async function applyInitialRating({
     })
     .eq("id", paperId)
     .select("id, rating")
-    .maybeSingle<{ id: string; rating: PaperRating | null }>();
+    .maybeSingle();
 
   if (error) {
-    return { error: error.message };
+    return { error };
   }
 
   if (!data) {
-    return { error: "Paper not found." };
+    return { error: new Error("Paper not found after rating update.") };
   }
 
   await logSystemAuditEvent(supabase, {
@@ -110,21 +107,17 @@ export async function OPTIONS(request: Request) {
 }
 
 export async function POST(request: Request) {
-  if (!isAuthorized(request)) {
+  if (!isBearerTokenAuthorized(request, process.env.EXTENSION_API_SECRET)) {
     return jsonResponse(request, { error: "Unauthorized." }, { status: 401 });
   }
 
   const supabase = createSupabaseServerClient();
 
   if (!supabase) {
-    return jsonResponse(
-      request,
-      {
-        error:
-          "Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and a server-only Supabase key to .env.local.",
-      },
-      { status: 500 },
-    );
+    const response = missingSupabaseResponse();
+    const payload = (await response.json()) as Record<string, unknown>;
+
+    return jsonResponse(request, payload, { status: response.status });
   }
 
   let body: ExtensionPaperRequestBody;
@@ -163,6 +156,7 @@ export async function POST(request: Request) {
   try {
     const result = await submitPaperUrl(supabase, submittedUrl, {
       auditSource: "chrome_extension",
+      signal: request.signal,
     });
 
     if (result.status === "invalid_url") {
@@ -186,14 +180,23 @@ export async function POST(request: Request) {
       });
 
       if ("error" in ratingResult) {
+        const safeError = getSafeApiError(ratingResult.error, {
+          context: "apply Chrome extension paper rating",
+          fallbackCode: "PAPER_RATING_FAILED",
+          fallbackMessage:
+            "The paper was added, but its rating could not be saved.",
+        });
+
         return jsonResponse(
           request,
-          { error: "The paper was added, but its rating could not be saved.", details: ratingResult.error },
-          { status: 500 },
+          safeError.body,
+          { status: safeError.status },
         );
       }
 
-      rating = ratingResult.paper.rating;
+      rating = isPaperRating(ratingResult.paper.rating)
+        ? ratingResult.paper.rating
+        : null;
     }
 
     return jsonResponse(
@@ -210,15 +213,17 @@ export async function POST(request: Request) {
       { status: result.status === "accepted" ? 202 : 200 },
     );
   } catch (error) {
+    const safeError = getSafeApiError(error, {
+      context: "submit paper from Chrome extension",
+      fallbackCode: "PAPER_SUBMISSION_FAILED",
+      fallbackMessage: "The paper could not be submitted.",
+      upstreamMessage: "The paper source could not be reached. Please try again.",
+    });
+
     return jsonResponse(
       request,
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "The paper could not be submitted.",
-      },
-      { status: 500 },
+      safeError.body,
+      { status: safeError.status },
     );
   }
 }

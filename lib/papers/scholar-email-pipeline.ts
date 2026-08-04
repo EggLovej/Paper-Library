@@ -1,4 +1,6 @@
-export type ScholarEmailPipelineResult<Submission, Processing> = {
+import { getSanitizedErrorDiagnostic } from "../errors.ts";
+
+type ScholarEmailPipelineResult<Submission, Processing> = {
   submissions: Submission[];
   papersQueued: number;
   processingResults: Processing[];
@@ -19,11 +21,7 @@ export async function runScholarEmailPaperPipeline<
   submitPaper: (paperUrl: string) => Promise<Submission>;
   processJobs: (limit: number) => Promise<Processing[]>;
 }): Promise<ScholarEmailPipelineResult<Submission, Processing>> {
-  const submissions: Submission[] = [];
-
-  for (const paperUrl of paperUrls) {
-    submissions.push(await submitPaper(paperUrl));
-  }
+  const submissions = await Promise.all(paperUrls.map(submitPaper));
 
   const papersQueued = submissions.filter(
     (result) =>
@@ -36,10 +34,10 @@ export async function runScholarEmailPaperPipeline<
     try {
       processingResults = await processJobs(autoProcessLimit);
     } catch (error) {
-      processingError =
-        error instanceof Error
-          ? error.message
-          : "The queued papers could not be summarized automatically.";
+      processingError = getSanitizedErrorDiagnostic(
+        error,
+        "The queued papers could not be summarized automatically.",
+      ).message;
     }
   }
 

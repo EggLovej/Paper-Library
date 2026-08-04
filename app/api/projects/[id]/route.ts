@@ -1,27 +1,15 @@
-import { missingSupabaseResponse } from "@/lib/api/responses";
+import {
+  missingSupabaseResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseServerClient,
+  getSingleRelation,
+} from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-
-type DeletedProjectIdeaRow = {
-  id: string;
-  paper_id: string;
-  idea_text: string;
-  paper?:
-    | {
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }
-    | Array<{
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }>
-    | null;
-};
 
 export async function DELETE(
   request: Request,
@@ -56,21 +44,21 @@ export async function DELETE(
         )
       `,
     )
-    .maybeSingle<DeletedProjectIdeaRow>();
+    .maybeSingle();
 
   if (error) {
-    return Response.json(
-      {
-        error: "The saved project could not be deleted.",
-        details: error.message,
-      },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "delete saved project",
+      fallbackCode: "PROJECT_DELETE_FAILED",
+      fallbackMessage: "The saved project could not be deleted.",
+    });
   }
 
   if (!data) {
     return Response.json({ error: "Saved project not found." }, { status: 404 });
   }
+
+  const paper = getSingleRelation(data.paper);
 
   await logAdminAuditEvent(supabase, request, {
     action: "project_idea_deleted",
@@ -79,22 +67,10 @@ export async function DELETE(
     metadata: {
       paperId: data.paper_id,
       ideaText: data.idea_text,
-      paperTitle: getProjectPaper(data)?.title ?? null,
-      arxivId: getProjectPaper(data)?.arxiv_id ?? null,
+      paperTitle: paper?.title ?? null,
+      arxivId: paper?.arxiv_id ?? null,
     },
   });
 
   return Response.json({ status: "deleted", projectId: id });
-}
-
-function getProjectPaper(project: DeletedProjectIdeaRow) {
-  if (!project.paper) {
-    return null;
-  }
-
-  if (Array.isArray(project.paper)) {
-    return project.paper[0] ?? null;
-  }
-
-  return project.paper;
 }

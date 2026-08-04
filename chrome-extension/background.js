@@ -17,7 +17,7 @@ async function submitPaper({ pageUrl, rating }) {
   const secret = String(settings.extensionApiSecret || "").trim();
 
   if (!secret) {
-    throw new Error("Add your extension API secret in the extension options.");
+    throw new Error("Add your extension connection secret in Settings.");
   }
 
   let response;

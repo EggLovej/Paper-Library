@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 
+import type { Database } from "./database.types";
+
 export function createSupabaseServerClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey =
@@ -9,7 +11,7 @@ export function createSupabaseServerClient() {
     return null;
   }
 
-  return createClient(supabaseUrl, supabaseKey, {
+  return createClient<Database>(supabaseUrl, supabaseKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
@@ -20,3 +22,7 @@ export function createSupabaseServerClient() {
 export type SupabaseServerClient = NonNullable<
   ReturnType<typeof createSupabaseServerClient>
 >;
+
+export function getSingleRelation<T>(relation: T | T[] | null | undefined) {
+  return Array.isArray(relation) ? (relation[0] ?? null) : (relation ?? null);
+}

@@ -4,7 +4,7 @@ Sort papers before they rot in your inbox.
 
 ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, summarizes them with Gemini, sends one email report per paper, and keeps the whole triage loop visible in a clean ops view.
 
-![ArXiv Sieve screenshot](public/screenshot.webp)
+![ArXiv Sieve screenshot](public/screenshot.png)
 
 ## What It Does
 
@@ -20,7 +20,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Lets the curator rate papers, save project ideas, delete/reprocess/retry papers, and resend failed report emails.
 - Keeps `/api/papers` public while all write actions require the curator passphrase cookie.
 - Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, report email status, and curator actions.
-- Adds paper, project, author, and model views with search, filters, grid/list modes, and lightweight ranking.
+- Adds paper, project, author, and model views with search, filters, grid/list modes, and a clearly qualified personal-interest score based only on rated papers.
 - Ships a lightweight PWA manifest so the existing mobile web flow can evolve toward web push before any native app work.
 
 ## Stack
@@ -34,7 +34,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 
 ## Product Shape
 
-- **Public library:** anyone can browse papers.
+- **Public library:** anyone can browse papers using the compact phone navigation or the desktop research-desk layout.
 - **Curator mode:** one passphrase unlocks write operations.
 - **Queue runner:** manual Summarize clears all ready jobs; automatic post-ingest processing stays intentionally small.
 - **Activity/Ops:** clickable issue tiles explain what is blocked and provide actions like opening papers or resending report emails.
@@ -94,7 +94,8 @@ npx supabase migration list
 
 The applied baseline preserved existing rows, added validated numeric
 invariants, and made the server-only Supabase access model explicit. See
-`supabase/README.md` for the migration workflow.
+`supabase/README.md` for the migration workflow and
+`docs/operations.md` for queue and report-delivery recovery.
 
 ## Gmail Ingest
 
@@ -117,7 +118,7 @@ toolbar popup fallback for Chrome PDF viewer pages.
 
 ## Summary Quality Evaluation
 
-ArXiv Sieve records best-effort generation metadata whenever a paper is summarized:
+ArXiv Sieve records generation metadata whenever a paper is summarized:
 prompt version, prompt text, production model, structured output, latency, status,
 and error. This powers local/offline MLflow evaluation without putting MLflow in
 the production request path.
@@ -169,16 +170,33 @@ they never enter the judge prompt or the quality gate.
 
 ```bash
 npm run lint
+npm run typecheck
 npm run build
 npm test
+npm run test:browser
 npm run test:eval
+npm run db:types:check
 npx supabase db reset
+npx supabase test db
+npx supabase db lint --local --schema public --level warning --fail-on error
 ```
 
 The tests include HTTP smoke tests against the real Next API routes, queue and
 generation-tracking contracts, an ingest-to-processing-to-report workflow test,
-and deterministic evaluation-policy tests. HTTP smoke tests intentionally run
-without Supabase credentials to verify auth boundaries and configuration failures.
+deterministic evaluation-policy tests, and Playwright coverage for curator-session
+transitions, nested paper-row controls, dossier keyboard behavior, and the
+phone-sized navigation and dossier layout. Browser
+tests mock API responses and run against the production build, so they do not
+mutate the configured Supabase project. HTTP smoke tests intentionally run without
+Supabase credentials to verify auth boundaries and configuration failures.
+
+Pull requests run the credential-free `Quality`, `Browser`, and `Database` jobs
+in `.github/workflows/ci.yml`. They converge on the stable `Deterministic checks`
+status used by branch protection. Dependency caches are keyed by
+`package-lock.json`, but each job still runs `npm ci`; build output and
+`node_modules` are never restored from cache. The networked Gemini judge remains
+in the separately path-filtered `Summary quality` workflow and is not part of
+the regular credential-free suite.
 
 ## Why It Exists
 

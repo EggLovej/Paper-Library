@@ -1,4 +1,4 @@
-export type PaperProcessingFailureDisposition =
+type PaperProcessingFailureDisposition =
   | {
       outcome: "retry";
       nextRunAfter: string;
@@ -40,17 +40,5 @@ export function getPaperProcessingFailureDisposition({
   return {
     outcome: "retry",
     nextRunAfter: new Date(nowMs + retryDelayMs).toISOString(),
-  };
-}
-
-export function createPaperProcessingJobInsert(
-  paperId: string,
-  arxivId: string,
-) {
-  return {
-    paper_id: paperId,
-    arxiv_id: arxivId,
-    status: "pending" as const,
-    attempts: 0,
   };
 }

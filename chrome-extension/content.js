@@ -22,7 +22,7 @@
       </div>
       <label class="sieve-label" for="sieve-rating">Verdict</label>
       <select id="sieve-rating" class="sieve-select"></select>
-      <button class="sieve-submit" type="button">Add to Sieve</button>
+      <button class="sieve-submit" type="button">Add paper</button>
       <button class="sieve-options" type="button">Settings</button>
       <p class="sieve-status" role="status"></p>
     </section>
@@ -51,7 +51,7 @@
 
   function setBusy(isBusy) {
     submitButton.disabled = isBusy;
-    submitButton.textContent = isBusy ? "Adding..." : "Add to Sieve";
+    submitButton.textContent = isBusy ? "Adding..." : "Add paper";
   }
 
   railButton.addEventListener("click", () => {
@@ -75,7 +75,7 @@
 
   submitButton.addEventListener("click", async () => {
     setBusy(true);
-    setStatus("Sending to Sieve...", "neutral");
+    setStatus("Adding to ArXiv Sieve...", "neutral");
 
     try {
       const result = await clipper.submitPaper({
@@ -86,7 +86,7 @@
         ? ` · ${clipper.RATINGS.find((item) => item.value === ratingSelect.value).label}`
         : "";
 
-      setStatus(`Queued arXiv ${result.arxivId}${verdict}.`, "good");
+      setStatus(`Added arXiv ${result.arxivId}${verdict}.`, "good");
     } catch (error) {
       setStatus(error.message || "Could not add this paper.", "bad");
     } finally {

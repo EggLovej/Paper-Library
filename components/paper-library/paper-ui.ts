@@ -135,7 +135,7 @@ export function getRatingSelectClasses(value?: string | null) {
   }
 }
 
-export function getJobAttemptsLabel(job?: PaperProcessingJob | null) {
+function getJobAttemptsLabel(job?: PaperProcessingJob | null) {
   if (!job) {
     return "No job";
   }

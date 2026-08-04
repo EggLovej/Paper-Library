@@ -2,8 +2,19 @@ import {
   PAPER_RATING_LABELS,
   PAPER_RATINGS,
   type PaperRating,
-} from "@/lib/paper-ratings";
-import { signRatingAction } from "@/lib/rating-action-tokens";
+} from "../paper-ratings.ts";
+import {
+  decodeExternalText,
+  ExternalRequestError,
+  externalStatusError,
+  fetchExternalResource,
+  invalidExternalResponseError,
+  toExternalRequestError,
+} from "../external-request.ts";
+import { signRatingAction } from "../rating-action-tokens.ts";
+
+export const RESEND_TIMEOUT_MS = 15_000;
+export const RESEND_MAX_RESPONSE_BYTES = 64 * 1024;
 
 type PaperReportEmail = {
   paperId: string;
@@ -68,13 +79,30 @@ function getReportEmailConfig() {
   };
 }
 
-function getRatingUrl(paperId: string, rating: PaperRating) {
+type RatingActionUrls = Partial<Record<PaperRating, string>>;
+
+function getRatingUrl(paperId: string, rating: PaperRating, token?: string) {
   const params = new URLSearchParams({
     rating,
-    token: signRatingAction(paperId, rating),
+    token: token ?? signRatingAction(paperId, rating),
   });
 
   return `${getAppBaseUrl()}/api/papers/${paperId}/rate?${params.toString()}`;
+}
+
+function createRatingActionUrls(paperId: string) {
+  return Object.fromEntries(
+    PAPER_RATINGS.map((rating) => [
+      rating,
+      getRatingUrl(paperId, rating, signRatingAction(paperId, rating)),
+    ]),
+  ) as RatingActionUrls;
+}
+
+function getPaperUrl(paperId: string) {
+  const url = new URL(getAppBaseUrl());
+  url.searchParams.set("paper", paperId);
+  return url.toString();
 }
 
 function buttonHtml(label: string, href: string, variant: "primary" | "soft") {
@@ -96,12 +124,15 @@ function getSubject(report: PaperReportEmail) {
   return `Paper summary: ${report.title ?? `arXiv ${report.arxivId}`}`;
 }
 
-function getHtml(report: PaperReportEmail) {
+export function renderPaperReportEmailHtml(
+  report: PaperReportEmail,
+  ratingActionUrls: RatingActionUrls = {},
+) {
   const title = report.title ?? `arXiv ${report.arxivId}`;
   const buttons = PAPER_RATINGS.map((rating, index) =>
     buttonHtml(
       PAPER_RATING_LABELS[rating],
-      getRatingUrl(report.paperId, rating),
+      ratingActionUrls[rating] ?? getRatingUrl(report.paperId, rating),
       index === 0 ? "primary" : "soft",
     ),
   ).join("");
@@ -112,15 +143,29 @@ function getHtml(report: PaperReportEmail) {
     : `<p style="margin:0;font-size:15px;line-height:1.65;color:#3f3f46;">Pending</p>`;
 
   return `
-    <div style="background:#f4f4f5;padding:24px;">
-      <main style="max-width:720px;margin:0 auto;border:1px solid #e4e4e7;border-radius:8px;background:#ffffff;padding:28px;font-family:Arial,sans-serif;color:#18181b;">
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+          @media only screen and (max-width: 600px) {
+            .email-shell { padding: 12px !important; }
+            .email-card { padding: 20px 16px !important; }
+            .email-title { font-size: 22px !important; }
+          }
+        </style>
+      </head>
+      <body style="margin:0;background:#f4f4f5;">
+      <div class="email-shell" style="background:#f4f4f5;padding:24px;">
+      <main class="email-card" style="box-sizing:border-box;max-width:720px;margin:0 auto;border:1px solid #e4e4e7;border-radius:8px;background:#ffffff;padding:28px;font-family:Arial,sans-serif;color:#18181b;overflow-wrap:anywhere;">
         <p style="margin:0 0 8px;font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#0f766e;">ArXiv Sieve</p>
-        <h1 style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#18181b;">${escapeHtml(title)}</h1>
+        <h1 class="email-title" style="margin:0 0 12px;font-size:26px;line-height:1.25;color:#18181b;">${escapeHtml(title)}</h1>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#52525b;">${escapeHtml(report.authors.length ? report.authors.join(", ") : "Authors pending")}</p>
         <p style="margin:0 0 20px;font-size:13px;color:#71717a;">arXiv ${escapeHtml(report.arxivId)} · ${escapeHtml(report.model)}</p>
 
         <div style="margin:20px 0 24px;">
-          ${buttonHtml("Open PDF", report.pdfUrl, "soft")}
+          ${buttonHtml("Open paper in ArXiv Sieve", getPaperUrl(report.paperId), "primary")}
+          ${buttonHtml("Open PDF on arXiv", report.pdfUrl, "soft")}
         </div>
 
         <div style="margin:0 0 24px;padding:16px;border-radius:8px;background:#f0fdfa;border:1px solid #ccfbf1;">
@@ -137,15 +182,20 @@ function getHtml(report: PaperReportEmail) {
 
         ${sectionHtml("Abstract", report.abstract)}
       </main>
-    </div>
+      </div>
+      </body>
+    </html>
   `;
 }
 
-function getText(report: PaperReportEmail) {
+export function renderPaperReportEmailText(
+  report: PaperReportEmail,
+  ratingActionUrls: RatingActionUrls = {},
+) {
   const title = report.title ?? `arXiv ${report.arxivId}`;
   const ratingLinks = PAPER_RATINGS.map(
     (rating) =>
-      `${PAPER_RATING_LABELS[rating]}: ${getRatingUrl(report.paperId, rating)}`,
+      `${PAPER_RATING_LABELS[rating]}: ${ratingActionUrls[rating] ?? getRatingUrl(report.paperId, rating)}`,
   ).join("\n");
 
   return [
@@ -153,7 +203,8 @@ function getText(report: PaperReportEmail) {
     report.authors.length ? report.authors.join(", ") : "Authors pending",
     `arXiv ${report.arxivId}`,
     `Model: ${report.model}`,
-    `PDF: ${report.pdfUrl}`,
+    `Open paper in ArXiv Sieve: ${getPaperUrl(report.paperId)}`,
+    `Open PDF on arXiv: ${report.pdfUrl}`,
     "",
     "Verdict:",
     ratingLinks,
@@ -177,37 +228,106 @@ function getText(report: PaperReportEmail) {
   ].join("\n");
 }
 
-export async function sendPaperReportEmail(report: PaperReportEmail) {
+export class ReportEmailDeliveryError extends ExternalRequestError {
+  readonly deliveryUnknown: boolean;
+
+  constructor(
+    error: ExternalRequestError,
+    deliveryUnknown: boolean,
+  ) {
+    super({
+      service: error.service,
+      code: error.code,
+      message: error.message,
+      retryable: error.retryable,
+      ...(error.status === undefined ? {} : { status: error.status }),
+    });
+    this.name = "ReportEmailDeliveryError";
+    this.deliveryUnknown = deliveryUnknown;
+  }
+}
+
+type SendPaperReportEmailOptions = {
+  idempotencyKey?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+export async function sendPaperReportEmail(
+  report: PaperReportEmail,
+  options: SendPaperReportEmailOptions = {},
+) {
   const config = getReportEmailConfig();
 
   if (!config) {
     return { status: "skipped" as const };
   }
 
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${config.apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: config.from,
-      to: config.to,
-      subject: getSubject(report),
-      html: getHtml(report),
-      text: getText(report),
-    }),
-  });
+  const ratingActionUrls = createRatingActionUrls(report.paperId);
 
-  const result = (await response.json().catch(() => ({}))) as ResendResponse;
-
-  if (!response.ok) {
-    throw new Error(
-      result.message ??
-        result.name ??
-        `Resend email request failed with ${response.status}.`,
+  try {
+    const resource = await fetchExternalResource(
+      "https://api.resend.com/emails",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+          "Content-Type": "application/json",
+          ...(options.idempotencyKey
+            ? { "Idempotency-Key": options.idempotencyKey }
+            : {}),
+        },
+        body: JSON.stringify({
+          from: config.from,
+          to: config.to,
+          subject: getSubject(report),
+          html: renderPaperReportEmailHtml(report, ratingActionUrls),
+          text: renderPaperReportEmailText(report, ratingActionUrls),
+        }),
+      },
+      {
+        service: "resend",
+        timeoutMs: options.timeoutMs ?? RESEND_TIMEOUT_MS,
+        signal: options.signal,
+        maxBytes: RESEND_MAX_RESPONSE_BYTES,
+        allowHttpError: true,
+      },
     );
-  }
+    const { response } = resource;
 
-  return { status: "sent" as const, id: result.id };
+    if (!response.ok) {
+      throw new ReportEmailDeliveryError(
+        externalStatusError("resend", response.status),
+        false,
+      );
+    }
+
+    let result: ResendResponse;
+
+    try {
+      result = JSON.parse(decodeExternalText(resource)) as ResendResponse;
+    } catch {
+      throw invalidExternalResponseError(
+        "resend",
+        "Resend returned malformed response data.",
+      );
+    }
+
+    if (typeof result.id !== "string" || result.id.length === 0) {
+      throw invalidExternalResponseError(
+        "resend",
+        "Resend returned no delivery identifier.",
+      );
+    }
+
+    return { status: "sent" as const, id: result.id };
+  } catch (error) {
+    if (error instanceof ReportEmailDeliveryError) {
+      throw error;
+    }
+
+    const externalError = toExternalRequestError("resend", error);
+
+    throw new ReportEmailDeliveryError(externalError, true);
+  }
 }

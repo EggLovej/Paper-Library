@@ -2,10 +2,23 @@ import {
   getNonEmptyString,
   invalidJsonResponse,
   missingSupabaseResponse,
+  safeApiErrorResponse,
 } from "@/lib/api/responses";
+import {
+  PaginationInputError,
+  decodePageCursor,
+  encodePageCursor,
+  getBoundedSearchParameter,
+  paginationErrorResponse,
+  parsePageSize,
+} from "@/lib/api/pagination";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { Tables } from "@/lib/supabase/database.types";
+import {
+  createSupabaseServerClient,
+  getSingleRelation,
+} from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 
@@ -14,27 +27,7 @@ type ProjectRequestBody = {
   ideaText?: unknown;
 };
 
-type SavedProjectIdeaRow = {
-  id: string;
-  paper_id: string;
-  idea_text: string;
-  status: string;
-  notes: string | null;
-  created_at: string;
-  updated_at: string;
-  paper?:
-    | {
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }
-    | Array<{
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }>
-    | null;
-};
+type SavedProjectLibraryEntry = Tables<"saved_project_library_entries">;
 
 const PROJECT_COLUMNS = `
   id,
@@ -56,30 +49,104 @@ const PROJECT_COLUMNS = `
   )
 `;
 
-export async function GET() {
+function serializeSavedProject(entry: SavedProjectLibraryEntry) {
+  if (
+    !entry.id ||
+    !entry.paper_id ||
+    !entry.idea_text ||
+    !entry.status ||
+    !entry.created_at ||
+    !entry.paper_record_id ||
+    !entry.paper_arxiv_id ||
+    !entry.paper_url ||
+    !entry.paper_processing_status ||
+    !entry.paper_created_at
+  ) {
+    throw new Error("The project page returned an incomplete database row.");
+  }
+
+  return {
+    id: entry.id,
+    paper_id: entry.paper_id,
+    idea_text: entry.idea_text,
+    status: entry.status,
+    notes: entry.notes,
+    created_at: entry.created_at,
+    updated_at: entry.updated_at,
+    paper: {
+      id: entry.paper_record_id,
+      arxiv_id: entry.paper_arxiv_id,
+      url: entry.paper_url,
+      title: entry.paper_title,
+      authors: entry.paper_authors,
+      rating: entry.paper_rating,
+      processing_status: entry.paper_processing_status,
+      created_at: entry.paper_created_at,
+    },
+  };
+}
+
+export async function GET(request: Request) {
   const supabase = createSupabaseServerClient();
 
   if (!supabase) {
     return missingSupabaseResponse();
   }
 
-  const { data, error } = await supabase
-    .from("saved_project_ideas")
-    .select(PROJECT_COLUMNS)
-    .order("created_at", { ascending: false })
-    .returns<SavedProjectIdeaRow[]>();
+  let pageSize: number;
+  let cursor: ReturnType<typeof decodePageCursor>;
+  let search: string | null;
 
-  if (error) {
-    return Response.json(
-      {
-        error: "The saved projects could not be loaded.",
-        details: error.message,
-      },
-      { status: 500 },
-    );
+  try {
+    const { searchParams } = new URL(request.url);
+    pageSize = parsePageSize(searchParams.get("limit"));
+    cursor = decodePageCursor(searchParams.get("cursor"));
+    search = getBoundedSearchParameter(searchParams, "q");
+  } catch (error) {
+    if (error instanceof PaginationInputError) {
+      return paginationErrorResponse(error);
+    }
+
+    throw error;
   }
 
-  return Response.json({ projects: data ?? [] });
+  const { data, error } = await supabase.rpc("list_saved_projects_page", {
+    p_page_size: pageSize + 1,
+    ...(cursor
+      ? {
+          p_before_created_at: cursor.createdAt,
+          p_before_id: cursor.id,
+        }
+      : {}),
+    ...(search ? { p_search: search } : {}),
+  });
+
+  if (error) {
+    return safeApiErrorResponse(error, {
+      context: "list saved projects",
+      fallbackCode: "PROJECTS_LOAD_FAILED",
+      fallbackMessage: "The saved projects could not be loaded.",
+    });
+  }
+
+  const rows = data ?? [];
+  const hasMore = rows.length > pageSize;
+  const pageRows = hasMore ? rows.slice(0, pageSize) : rows;
+  const lastRow = pageRows.at(-1);
+
+  return Response.json({
+    projects: pageRows.map(serializeSavedProject),
+    pagination: {
+      hasMore,
+      nextCursor:
+        hasMore && lastRow?.created_at && lastRow.id
+          ? encodePageCursor({
+              createdAt: lastRow.created_at,
+              id: lastRow.id,
+            })
+          : null,
+    },
+  });
 }
 
 export async function POST(request: Request) {
@@ -121,7 +188,7 @@ export async function POST(request: Request) {
       status: "saved",
     })
     .select(PROJECT_COLUMNS)
-    .single<SavedProjectIdeaRow>();
+    .single();
 
   if (error) {
     if (error.code === "23505") {
@@ -130,16 +197,14 @@ export async function POST(request: Request) {
         .select(PROJECT_COLUMNS)
         .eq("paper_id", paperId)
         .eq("idea_text", ideaText)
-        .maybeSingle<SavedProjectIdeaRow>();
+        .maybeSingle();
 
       if (existingError) {
-        return Response.json(
-          {
-            error: "The saved project could not be loaded.",
-            details: existingError.message,
-          },
-          { status: 500 },
-        );
+        return safeApiErrorResponse(existingError, {
+          context: "load existing saved project",
+          fallbackCode: "PROJECT_LOAD_FAILED",
+          fallbackMessage: "The saved project could not be loaded.",
+        });
       }
 
       return Response.json({
@@ -148,14 +213,14 @@ export async function POST(request: Request) {
       });
     }
 
-    return Response.json(
-      {
-        error: "The project idea could not be saved.",
-        details: error.message,
-      },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "save project idea",
+      fallbackCode: "PROJECT_SAVE_FAILED",
+      fallbackMessage: "The project idea could not be saved.",
+    });
   }
+
+  const paper = getSingleRelation(data.paper);
 
   await logAdminAuditEvent(supabase, request, {
     action: "project_idea_saved",
@@ -164,8 +229,8 @@ export async function POST(request: Request) {
     metadata: {
       paperId,
       ideaText,
-      paperTitle: getProjectPaper(data)?.title ?? null,
-      arxivId: getProjectPaper(data)?.arxiv_id ?? null,
+      paperTitle: paper?.title ?? null,
+      arxivId: paper?.arxiv_id ?? null,
     },
   });
 
@@ -176,16 +241,4 @@ export async function POST(request: Request) {
     },
     { status: 201 },
   );
-}
-
-function getProjectPaper(project: SavedProjectIdeaRow) {
-  if (!project.paper) {
-    return null;
-  }
-
-  if (Array.isArray(project.paper)) {
-    return project.paper[0] ?? null;
-  }
-
-  return project.paper;
 }

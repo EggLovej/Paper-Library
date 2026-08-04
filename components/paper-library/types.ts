@@ -36,10 +36,11 @@ export type Paper = {
   created_at?: string | null;
   source?: string | null;
   source_paper_id?: string | null;
+  source_message_id?: string | null;
   latest_job?: PaperProcessingJob | null;
 };
 
-export type ActivitySummary = {
+type ActivitySummary = {
   lastQueueRunAt?: string | null;
   pendingJobs: number;
   processingJobs: number;
@@ -161,6 +162,7 @@ export type ComplexityMode = "normal" | "easy" | "caveman";
 export type DirectoryItem = {
   name: string;
   count: number;
+  ratedCount: number;
   averageScore: number;
   score: number;
   signalScore: number;

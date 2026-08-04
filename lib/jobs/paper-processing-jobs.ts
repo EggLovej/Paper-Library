@@ -1,87 +1,23 @@
 import { logSystemAuditEvent } from "@/lib/auth/audit";
 import { processPaper } from "@/lib/paper-processing";
+import type { Tables } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
-import {
-  createPaperProcessingJobInsert,
-  getPaperProcessingFailureDisposition,
-} from "./paper-processing-policy";
+import { getPaperProcessingFailureDisposition } from "./paper-processing-policy";
+import type { PaperProcessingJobResult } from "./paper-processing-result";
 
-type PaperProcessingJob = {
-  id: string;
-  paper_id: string;
-  arxiv_id: string;
-  attempts: number;
-  max_attempts: number;
-  locked_at: string;
-  claim_token: string;
-};
-
-type ClaimedPaperProcessingJobRow = {
-  job_id: string;
-  paper_id: string;
-  arxiv_id: string;
-  attempts: number;
-  max_attempts: number;
+type PaperProcessingJob = Pick<
+  Tables<"paper_processing_jobs">,
+  "id" | "paper_id" | "arxiv_id" | "attempts" | "max_attempts"
+> & {
   locked_at: string;
   claim_token: string;
 };
 
 type ProcessPaperProcessingJobsOptions = {
   source?: string;
+  signal?: AbortSignal;
 };
-
-export async function enqueuePaperProcessingJob(
-  supabase: SupabaseServerClient,
-  paperId: string,
-  arxivId: string,
-) {
-  const { data: existingJob, error: existingJobError } = await supabase
-    .from("paper_processing_jobs")
-    .select("id, status")
-    .eq("paper_id", paperId)
-    .in("status", ["pending", "processing"])
-    .maybeSingle<{ id: string; status: string }>();
-
-  if (existingJobError) {
-    throw new Error(existingJobError.message);
-  }
-
-  if (existingJob) {
-    return existingJob;
-  }
-
-  const { data, error } = await supabase
-    .from("paper_processing_jobs")
-    .insert(createPaperProcessingJobInsert(paperId, arxivId))
-    .select("id, status")
-    .single<{ id: string; status: string }>();
-
-  if (error) {
-    // The partial unique index is the final concurrency guard. If another
-    // request won the insert race, return that active job idempotently.
-    if (error.code === "23505") {
-      const { data: concurrentJob, error: concurrentJobError } = await supabase
-        .from("paper_processing_jobs")
-        .select("id, status")
-        .eq("paper_id", paperId)
-        .in("status", ["pending", "processing"])
-        .maybeSingle<{ id: string; status: string }>();
-
-      if (concurrentJobError) {
-        throw new Error(concurrentJobError.message);
-      }
-
-      if (concurrentJob) {
-        return concurrentJob;
-      }
-    }
-
-    throw new Error(error.message);
-  }
-
-  return data;
-}
 
 async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
   const staleLockCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
@@ -97,7 +33,7 @@ async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
     throw new Error(claimError.message);
   }
 
-  const claimedJob = (data as ClaimedPaperProcessingJobRow[] | null)?.[0];
+  const claimedJob = data?.[0];
 
   if (!claimedJob) {
     return null;
@@ -118,27 +54,19 @@ async function markJobCompleted(
   supabase: SupabaseServerClient,
   job: PaperProcessingJob,
 ) {
-  const { data, error } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "completed",
-      completed_at: new Date().toISOString(),
-      locked_at: null,
-      claim_token: null,
-      last_error: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.id)
-    .eq("status", "processing")
-    .eq("claim_token", job.claim_token)
-    .select("id")
-    .maybeSingle<{ id: string }>();
+  const { data, error } = await supabase.rpc(
+    "complete_paper_processing_attempt",
+    {
+      p_job_id: job.id,
+      p_claim_token: job.claim_token,
+    },
+  );
 
   if (error) {
     throw new Error(error.message);
   }
 
-  return Boolean(data);
+  return data === true;
 }
 
 async function markJobFailed(
@@ -153,46 +81,25 @@ async function markJobFailed(
     retryable,
   });
   const terminal = disposition.outcome === "failed";
-  const updatedAt = new Date().toISOString();
-
-  const { data, error } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: terminal ? "failed" : "pending",
+  const { data, error } = await supabase.rpc(
+    "fail_paper_processing_attempt",
+    {
+      p_job_id: job.id,
+      p_claim_token: job.claim_token,
+      p_terminal: terminal,
+      p_error: errorMessage,
       ...(disposition.outcome === "retry"
-        ? { run_after: disposition.nextRunAfter }
+        ? { p_next_run_after: disposition.nextRunAfter }
         : {}),
-      locked_at: null,
-      claim_token: null,
-      completed_at: terminal ? updatedAt : null,
-      last_error: errorMessage,
-      updated_at: updatedAt,
-    })
-    .eq("id", job.id)
-    .eq("status", "processing")
-    .eq("claim_token", job.claim_token)
-    .select("id")
-    .maybeSingle<{ id: string }>();
+    },
+  );
 
   if (error) {
     throw new Error(error.message);
   }
 
-  if (!data) {
+  if (data !== true) {
     return { outcome: "lease_lost" as const };
-  }
-
-  const { error: paperError } = await supabase
-    .from("papers")
-    .update({
-      processing_status: terminal ? "failed" : "pending",
-      processing_error: errorMessage,
-      updated_at: updatedAt,
-    })
-    .eq("id", job.paper_id);
-
-  if (paperError) {
-    throw new Error(paperError.message);
   }
 
   return disposition;
@@ -204,16 +111,7 @@ export async function processPaperProcessingJobs(
   options: ProcessPaperProcessingJobsOptions = {},
 ) {
   const source = options.source ?? "queue_runner";
-  const results: Array<{
-    jobId: string;
-    paperId: string;
-    arxivId: string;
-    status: string;
-    nextRunAfter?: string;
-    error?: string;
-    generationRunId?: string;
-    reportEmailStatus?: string;
-  }> = [];
+  const results: PaperProcessingJobResult[] = [];
 
   for (let index = 0; index < limit; index += 1) {
     const job = await claimNextPaperProcessingJob(supabase);
@@ -235,11 +133,34 @@ export async function processPaperProcessingJobs(
       },
     });
 
-    const result = await processPaper(supabase, job.paper_id, job.arxiv_id);
+    const result = await processPaper(supabase, {
+      jobId: job.id,
+      paperId: job.paper_id,
+      arxivId: job.arxiv_id,
+      claimToken: job.claim_token,
+    }, {
+      signal: options.signal,
+    });
     let resultStatus: string;
     let nextRunAfter: string | undefined;
 
-    if (result.status === "completed") {
+    if (result.status === "lease_lost") {
+      resultStatus = "lease_lost";
+      await logSystemAuditEvent(supabase, {
+        action: "paper_processing_job_lease_lost",
+        resourceType: "paper_processing_job",
+        resourceId: job.id,
+        metadata: {
+          source,
+          paperId: job.paper_id,
+          arxivId: job.arxiv_id,
+          attempt: job.attempts,
+          maxAttempts: job.max_attempts,
+          generationRunId: result.generationRunId,
+          errorCode: result.errorCode,
+        },
+      });
+    } else if (result.status === "completed") {
       const finalized = await markJobCompleted(supabase, job);
       resultStatus = finalized ? "completed" : "lease_lost";
       await logSystemAuditEvent(supabase, {
@@ -305,7 +226,10 @@ export async function processPaperProcessingJobs(
       arxivId: job.arxiv_id,
       status: resultStatus,
       ...(nextRunAfter ? { nextRunAfter } : {}),
-      ...(result.error ? { error: result.error } : {}),
+      ...("error" in result && result.error ? { error: result.error } : {}),
+      ...("errorCode" in result && result.errorCode
+        ? { errorCode: result.errorCode }
+        : {}),
       ...(result.generationRunId
         ? { generationRunId: result.generationRunId }
         : {}),

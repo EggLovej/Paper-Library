@@ -1,3 +1,6 @@
+import { getErrorMessage } from "./errors.ts";
+import { ExternalRequestError } from "./external-request.ts";
+
 type ErrorWithStatus = {
   status?: unknown;
   statusCode?: unknown;
@@ -28,13 +31,16 @@ function getNumericStatus(error: unknown) {
 }
 
 export function classifyPaperProcessingError(error: unknown) {
-  const message =
-    error instanceof Error ? error.message : "Unknown processing error.";
+  const message = getErrorMessage(error, "Unknown processing error.");
 
   if (
     error instanceof PermanentPaperProcessingError ||
     error instanceof RetryablePaperProcessingError
   ) {
+    return { message, retryable: error.retryable };
+  }
+
+  if (error instanceof ExternalRequestError) {
     return { message, retryable: error.retryable };
   }
 

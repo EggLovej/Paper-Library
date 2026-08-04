@@ -1,14 +1,7 @@
 import { normalizeArxivUrl, type NormalizedArxivPaper } from "@/lib/arxiv";
 import { logSystemAuditEvent } from "@/lib/auth/audit";
-import { enqueuePaperProcessingJob } from "@/lib/jobs/paper-processing-jobs";
 import { resolveScholarInboxPaperUrl } from "@/lib/scholar-inbox";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
-
-type PaperInsertResult = {
-  id: string;
-  arxiv_id: string;
-  processing_status: string;
-};
 
 type ResolvedSubmittedPaper = NormalizedArxivPaper & {
   source?: "scholar_inbox";
@@ -18,10 +11,12 @@ type ResolvedSubmittedPaper = NormalizedArxivPaper & {
 type SubmitPaperOptions = {
   auditSource?: string;
   sourceMessageId?: string | null;
+  signal?: AbortSignal;
 };
 
-export async function resolveSubmittedPaperUrl(
+async function resolveSubmittedPaperUrl(
   submittedUrl: string,
+  signal?: AbortSignal,
 ): Promise<ResolvedSubmittedPaper | null> {
   const arxivPaper = normalizeArxivUrl(submittedUrl);
 
@@ -29,7 +24,9 @@ export async function resolveSubmittedPaperUrl(
     return arxivPaper;
   }
 
-  const scholarInboxPaper = await resolveScholarInboxPaperUrl(submittedUrl);
+  const scholarInboxPaper = await resolveScholarInboxPaperUrl(submittedUrl, {
+    signal,
+  });
 
   if (scholarInboxPaper) {
     return scholarInboxPaper;
@@ -43,7 +40,10 @@ export async function submitPaperUrl(
   submittedUrl: string,
   options: SubmitPaperOptions = {},
 ) {
-  const resolvedPaper = await resolveSubmittedPaperUrl(submittedUrl);
+  const resolvedPaper = await resolveSubmittedPaperUrl(
+    submittedUrl,
+    options.signal,
+  );
   const auditSource = options.auditSource ?? "app";
 
   if (!resolvedPaper) {
@@ -62,96 +62,64 @@ export async function submitPaperUrl(
     };
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .insert({
-      arxiv_id: resolvedPaper.arxivId,
-      url: resolvedPaper.pdfUrl,
-      processing_status: "pending",
-      processing_model: null,
-      source: resolvedPaper.source ?? null,
-      source_paper_id: resolvedPaper.sourcePaperId ?? null,
-      source_message_id: options.sourceMessageId ?? null,
-    })
-    .select("id, arxiv_id, processing_status")
-    .single<PaperInsertResult>();
+  const { data, error } = await supabase.rpc("submit_paper_and_enqueue", {
+    p_arxiv_id: resolvedPaper.arxivId,
+    p_url: resolvedPaper.pdfUrl,
+    ...(resolvedPaper.source ? { p_source: resolvedPaper.source } : {}),
+    ...(resolvedPaper.sourcePaperId
+      ? { p_source_paper_id: resolvedPaper.sourcePaperId }
+      : {}),
+    ...(options.sourceMessageId
+      ? { p_source_message_id: options.sourceMessageId }
+      : {}),
+  });
 
   if (error) {
-    if (error.code !== "23505") {
-      throw new Error(error.message);
-    }
+    throw new Error(error.message);
+  }
 
-    const { data: existingPaper } = await supabase
-      .from("papers")
-      .select("id, arxiv_id, processing_status")
-      .eq("arxiv_id", resolvedPaper.arxivId)
-      .single<PaperInsertResult>();
+  const transaction = data?.[0];
 
-    const shouldRetryExistingPaper =
-      existingPaper?.processing_status === "pending" ||
-      existingPaper?.processing_status === "failed";
+  if (!transaction) {
+    throw new Error("The paper submission returned no result.");
+  }
 
-    if (existingPaper && shouldRetryExistingPaper) {
-      const job = await enqueuePaperProcessingJob(
-        supabase,
-        existingPaper.id,
-        existingPaper.arxiv_id,
-      );
-
-      await logSystemAuditEvent(supabase, {
-        action: "paper_already_exists",
-        resourceType: "paper",
-        resourceId: existingPaper.id,
-        metadata: {
-          source: auditSource,
-          arxivId: existingPaper.arxiv_id,
-          processingStatus: existingPaper.processing_status,
-          jobId: job.id,
-          queuedExisting: true,
-        },
-      });
-
-      return {
-        status: "already_exists" as const,
-        paperId: existingPaper.id,
-        arxivId: existingPaper.arxiv_id,
-        processingStatus: existingPaper.processing_status,
-        jobId: job.id,
-        url: resolvedPaper.pdfUrl,
-      };
-    }
-
+  if (!transaction.created) {
     await logSystemAuditEvent(supabase, {
       action: "paper_already_exists",
       resourceType: "paper",
-      resourceId: existingPaper?.id,
+      resourceId: transaction.paper_id,
       metadata: {
         source: auditSource,
-        arxivId: resolvedPaper.arxivId,
-        processingStatus: existingPaper?.processing_status ?? null,
-        queuedExisting: false,
+        arxivId: transaction.arxiv_id,
+        processingStatus: transaction.processing_status,
+        jobId: transaction.job_id,
+        queuedExisting: transaction.queued,
       },
     });
 
     return {
       status: "already_exists" as const,
-      paperId: existingPaper?.id,
-      arxivId: resolvedPaper.arxivId,
-      processingStatus: existingPaper?.processing_status,
+      paperId: transaction.paper_id,
+      arxivId: transaction.arxiv_id,
+      processingStatus: transaction.processing_status,
+      ...(transaction.job_id ? { jobId: transaction.job_id } : {}),
       url: resolvedPaper.pdfUrl,
     };
   }
 
-  const job = await enqueuePaperProcessingJob(supabase, data.id, data.arxiv_id);
+  if (!transaction.job_id) {
+    throw new Error("The accepted paper was not queued for processing.");
+  }
 
   await logSystemAuditEvent(supabase, {
     action: "paper_accepted_for_processing",
     resourceType: "paper",
-    resourceId: data.id,
+    resourceId: transaction.paper_id,
     metadata: {
       source: auditSource,
-      arxivId: data.arxiv_id,
-      jobId: job.id,
+      arxivId: transaction.arxiv_id,
+      jobId: transaction.job_id,
       sourceType: resolvedPaper.source ?? "arxiv",
       sourcePaperId: resolvedPaper.sourcePaperId ?? null,
       sourceMessageId: options.sourceMessageId ?? null,
@@ -160,10 +128,10 @@ export async function submitPaperUrl(
 
   return {
     status: "accepted" as const,
-    paperId: data.id,
-    arxivId: data.arxiv_id,
-    processingStatus: data.processing_status,
-    jobId: job.id,
+    paperId: transaction.paper_id,
+    arxivId: transaction.arxiv_id,
+    processingStatus: transaction.processing_status,
+    jobId: transaction.job_id,
     url: resolvedPaper.pdfUrl,
   };
 }

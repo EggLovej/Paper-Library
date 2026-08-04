@@ -1,14 +1,25 @@
-import { findArxivUrlInText, normalizeArxivUrl } from "./arxiv";
-import { redactSensitiveText, redactSensitiveUrl } from "./redact";
+import { findArxivUrlInText, normalizeArxivUrl } from "./arxiv.ts";
+import {
+  decodeExternalText,
+  ExternalRequestError,
+  fetchExternalResource,
+  invalidExternalResponseError,
+} from "./external-request.ts";
+import { redactSensitiveText, redactSensitiveUrl } from "./redact.ts";
 
-export type ScholarInboxPaperLink = {
+export const SCHOLAR_INBOX_TIMEOUT_MS = 15_000;
+export const SCHOLAR_INBOX_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const SCHOLAR_INBOX_MAX_JSON_DEPTH = 24;
+export const SCHOLAR_INBOX_MAX_JSON_NODES = 10_000;
+
+type ScholarInboxPaperLink = {
   url: URL;
   shaKey: string;
   paperId: string;
   date: string | null;
 };
 
-export type ResolvedScholarInboxPaper = {
+type ResolvedScholarInboxPaper = {
   source: "scholar_inbox";
   sourcePaperId: string;
   arxivId: string;
@@ -42,7 +53,7 @@ export function parseScholarInboxUrl(rawUrl: string): ScholarInboxPaperLink | nu
   return { url, shaKey, paperId, date: url.searchParams.get("date") };
 }
 
-export function htmlDecode(text: string) {
+function htmlDecode(text: string) {
   return text
     .replaceAll("&amp;", "&")
     .replaceAll("&quot;", '"')
@@ -51,7 +62,7 @@ export function htmlDecode(text: string) {
     .replaceAll("&gt;", ">");
 }
 
-export function describeScholarInboxResponse(html: string) {
+function describeScholarInboxResponse(html: string) {
   const lowerHtml = html.toLowerCase();
 
   if (lowerHtml.includes("login")) {
@@ -69,24 +80,37 @@ export function describeScholarInboxResponse(html: string) {
   return "The fetched page did not contain a recognizable arXiv URL or arXiv ID.";
 }
 
-export async function fetchScholarInboxPaperPage(rawUrl: string) {
+async function fetchScholarInboxPaperPage(
+  rawUrl: string,
+  signal?: AbortSignal,
+) {
   const parsed = parseScholarInboxUrl(rawUrl);
 
   if (!parsed) {
     return null;
   }
 
-  const response = await fetch(parsed.url, {
-    redirect: "follow",
-    headers: {
-      Accept:
-        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "en-US,en;q=0.9",
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 PaperLibrary/0.1",
+  const resource = await fetchExternalResource(
+    parsed.url,
+    {
+      redirect: "follow",
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 PaperLibrary/0.1",
+      },
     },
-  });
-  const rawBody = await response.text();
+    {
+      service: "scholar_inbox",
+      timeoutMs: SCHOLAR_INBOX_TIMEOUT_MS,
+      signal,
+      maxBytes: SCHOLAR_INBOX_MAX_RESPONSE_BYTES,
+    },
+  );
+  const { response } = resource;
+  const rawBody = decodeExternalText(resource);
   const decodedBody = htmlDecode(rawBody);
 
   return {
@@ -124,14 +148,17 @@ function scholarInboxHeaders(extraHeaders: Record<string, string> = {}) {
   };
 }
 
-export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
+async function fetchScholarInboxApiDataFromUrl(
+  rawUrl: string,
+  signal?: AbortSignal,
+) {
   const parsed = parseScholarInboxUrl(rawUrl);
 
   if (!parsed) {
     return null;
   }
 
-  const loginResponse = await fetch(
+  const loginResource = await fetchExternalResource(
     `https://api.scholar-inbox.com/api/login/${encodeURIComponent(
       parsed.shaKey,
     )}/`,
@@ -139,7 +166,15 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
       redirect: "follow",
       headers: scholarInboxHeaders(),
     },
+    {
+      service: "scholar_inbox",
+      timeoutMs: SCHOLAR_INBOX_TIMEOUT_MS,
+      signal,
+      maxBytes: SCHOLAR_INBOX_MAX_RESPONSE_BYTES,
+      allowHttpError: true,
+    },
   );
+  const { response: loginResponse } = loginResource;
   const cookie = cookieHeaderFromResponse(loginResponse);
   const isCacheFileName =
     parsed.paperId.endsWith(".pdf") || !/^\d+$/.test(parsed.paperId);
@@ -159,11 +194,22 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
     apiUrl.searchParams.set("paper_id", parsed.paperId);
   }
 
-  const paperResponse = await fetch(apiUrl, {
-    redirect: "follow",
-    headers: scholarInboxHeaders(cookie ? { Cookie: cookie } : {}),
-  });
-  const body = await paperResponse.text();
+  const paperResource = await fetchExternalResource(
+    apiUrl,
+    {
+      redirect: "follow",
+      headers: scholarInboxHeaders(cookie ? { Cookie: cookie } : {}),
+    },
+    {
+      service: "scholar_inbox",
+      timeoutMs: SCHOLAR_INBOX_TIMEOUT_MS,
+      signal,
+      maxBytes: SCHOLAR_INBOX_MAX_RESPONSE_BYTES,
+      allowHttpError: true,
+    },
+  );
+  const { response: paperResponse } = paperResource;
+  const body = decodeExternalText(paperResource);
 
   return {
     loginStatus: loginResponse.status,
@@ -213,32 +259,51 @@ function matchesPaperId(object: JsonObject, paperId: string) {
   });
 }
 
-function findPaperObjectById(value: unknown, paperId: string): JsonObject | null {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = findPaperObjectById(item, paperId);
+function scholarInboxComplexityError() {
+  return new ExternalRequestError({
+    service: "scholar_inbox",
+    code: "UPSTREAM_RESPONSE_TOO_LARGE",
+    message: "Scholar Inbox response exceeded the allowed complexity.",
+    retryable: false,
+  });
+}
 
-      if (found) {
-        return found;
-      }
+export function findScholarInboxPaperObjectById(
+  value: unknown,
+  paperId: string,
+  limits: { maxDepth?: number; maxNodes?: number } = {},
+): JsonObject | null {
+  const maxDepth = limits.maxDepth ?? SCHOLAR_INBOX_MAX_JSON_DEPTH;
+  const maxNodes = limits.maxNodes ?? SCHOLAR_INBOX_MAX_JSON_NODES;
+  const stack: Array<{ value: unknown; depth: number }> = [
+    { value, depth: 0 },
+  ];
+  let visitedNodes = 0;
+
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    visitedNodes += 1;
+
+    if (visitedNodes > maxNodes || current.depth > maxDepth) {
+      throw scholarInboxComplexityError();
     }
 
-    return null;
-  }
+    if (isJsonObject(current.value) && matchesPaperId(current.value, paperId)) {
+      return current.value;
+    }
 
-  if (!isJsonObject(value)) {
-    return null;
-  }
+    const children = Array.isArray(current.value)
+      ? current.value
+      : isJsonObject(current.value)
+        ? Object.values(current.value)
+        : [];
 
-  if (matchesPaperId(value, paperId)) {
-    return value;
-  }
+    if (visitedNodes + stack.length + children.length > maxNodes) {
+      throw scholarInboxComplexityError();
+    }
 
-  for (const child of Object.values(value)) {
-    const found = findPaperObjectById(child, paperId);
-
-    if (found) {
-      return found;
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: children[index], depth: current.depth + 1 });
     }
   }
 
@@ -273,28 +338,34 @@ function findArxivUrlInPaperObject(paper: JsonObject) {
 }
 
 function findArxivUrlInApiBody(apiBody: string, paperId: string) {
-  try {
-    const parsedJson = JSON.parse(apiBody) as unknown;
-    const selectedPaper = findPaperObjectById(parsedJson, paperId);
+  let parsedJson: unknown;
 
-    if (selectedPaper) {
-      return findArxivUrlInPaperObject(selectedPaper);
-    }
+  try {
+    parsedJson = JSON.parse(apiBody) as unknown;
   } catch {
-    // Fall through to the raw text fallback for non-JSON responses.
+    return findArxivUrlInText(apiBody);
+  }
+
+  const selectedPaper = findScholarInboxPaperObjectById(parsedJson, paperId);
+
+  if (selectedPaper) {
+    return findArxivUrlInPaperObject(selectedPaper);
   }
 
   return findArxivUrlInText(apiBody);
 }
 
-export async function resolveScholarInboxPaperUrl(rawUrl: string) {
+export async function resolveScholarInboxPaperUrl(
+  rawUrl: string,
+  options: { signal?: AbortSignal } = {},
+) {
   const parsed = parseScholarInboxUrl(rawUrl);
 
   if (!parsed) {
     return null;
   }
 
-  const apiData = await fetchScholarInboxApiDataFromUrl(rawUrl);
+  const apiData = await fetchScholarInboxApiDataFromUrl(rawUrl, options.signal);
 
   if (apiData?.ok) {
     const apiArxivUrl = findArxivUrlInApiBody(apiData.body, parsed.paperId);
@@ -303,7 +374,8 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
       const normalized = normalizeArxivUrl(apiArxivUrl);
 
       if (!normalized) {
-        throw new Error(
+        throw invalidExternalResponseError(
+          "scholar_inbox",
           "Scholar Inbox API contained an unsupported arXiv link.",
         );
       }
@@ -316,18 +388,10 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
     }
   }
 
-  const page = await fetchScholarInboxPaperPage(rawUrl);
+  const page = await fetchScholarInboxPaperPage(rawUrl, options.signal);
 
   if (!page) {
     return null;
-  }
-
-  if (!page.ok) {
-    throw new Error(
-      `Scholar Inbox page request failed (${page.status}) for ${redactSensitiveUrl(
-        rawUrl,
-      )}.`,
-    );
   }
 
   const arxivUrl = findArxivUrlInText(page.body);
@@ -337,7 +401,8 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
       ? ` API login status: ${apiData.loginStatus}. API paper status: ${apiData.paperStatus}.`
       : "";
 
-    throw new Error(
+    throw invalidExternalResponseError(
+      "scholar_inbox",
       `Scholar Inbox paper page could not be resolved. ${describeScholarInboxResponse(
         page.body,
       )}${apiStatus} Final URL: ${page.finalUrl}`,
@@ -347,7 +412,10 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
   const normalized = normalizeArxivUrl(arxivUrl);
 
   if (!normalized) {
-    throw new Error("Scholar Inbox page contained an unsupported arXiv link.");
+    throw invalidExternalResponseError(
+      "scholar_inbox",
+      "Scholar Inbox page contained an unsupported arXiv link.",
+    );
   }
 
   return {

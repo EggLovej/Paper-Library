@@ -20,19 +20,56 @@ export function useSavedProjects({
   useEffect(() => {
     let ignore = false;
 
-    void fetch("/api/projects")
-      .then(async (response) => {
-        const result = (await response.json()) as {
-          projects?: SavedProjectIdea[];
-        };
+    async function loadSavedProjects() {
+      const projects: SavedProjectIdea[] = [];
+      const seenCursors = new Set<string>();
+      let cursor: string | null = null;
 
-        if (!ignore && response.ok) {
-          setSavedProjects(result.projects ?? []);
+      try {
+        while (!ignore) {
+          const searchParams = new URLSearchParams({ limit: "50" });
+
+          if (cursor) {
+            searchParams.set("cursor", cursor);
+          }
+
+          const response = await fetch(
+            `/api/projects?${searchParams.toString()}`,
+          );
+          const result = (await response.json()) as {
+            projects?: SavedProjectIdea[];
+            pagination?: {
+              hasMore?: boolean;
+              nextCursor?: string | null;
+            };
+          };
+
+          if (!response.ok || ignore) {
+            return;
+          }
+
+          projects.push(...(result.projects ?? []));
+          setSavedProjects([...projects]);
+
+          if (!result.pagination?.hasMore) {
+            return;
+          }
+
+          const nextCursor = result.pagination.nextCursor;
+
+          if (!nextCursor || seenCursors.has(nextCursor)) {
+            return;
+          }
+
+          seenCursors.add(nextCursor);
+          cursor = nextCursor;
         }
-      })
-      .catch(() => {
+      } catch {
         // Project loading is non-critical; the paper list should still render.
-      });
+      }
+    }
+
+    void loadSavedProjects();
 
     return () => {
       ignore = true;

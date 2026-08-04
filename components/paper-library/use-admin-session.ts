@@ -2,8 +2,13 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
-export function useAdminSession() {
+export function useAdminSession({
+  onBeforeLogout,
+}: {
+  onBeforeLogout?: () => void;
+} = {}) {
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isSessionReady, setIsSessionReady] = useState(false);
   const [adminPassword, setAdminPassword] = useState("");
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [isAuthBusy, setIsAuthBusy] = useState(false);
@@ -22,6 +27,10 @@ export function useAdminSession() {
       } catch {
         if (!ignore) {
           setIsAdmin(false);
+        }
+      } finally {
+        if (!ignore) {
+          setIsSessionReady(true);
         }
       }
     }
@@ -68,11 +77,12 @@ export function useAdminSession() {
 
   async function handleLogout() {
     setIsAuthBusy(true);
+    onBeforeLogout?.();
+    setIsAdmin(false);
 
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
-      setIsAdmin(false);
       setAuthMessage(null);
       setIsAuthBusy(false);
     }
@@ -85,6 +95,7 @@ export function useAdminSession() {
     handleLogout,
     isAdmin,
     isAuthBusy,
+    isSessionReady,
     setAdminPassword,
   };
 }

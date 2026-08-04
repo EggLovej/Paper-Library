@@ -47,8 +47,15 @@ primary reproducibility check:
 ```bash
 npx supabase start
 npx supabase db reset
+npx supabase test db
+npx supabase db lint --local --schema public --level warning --fail-on error
+npm run db:types:check
 npx supabase stop
 ```
 
 No seed data is configured because the application does not currently ship a
 sanitized development dataset.
+
+The `Database` CI job executes this sequence on a fresh GitHub-hosted runner, so
+any migration replay, pgTAP assertion, schema lint, or generated-type drift
+failure blocks the aggregate deterministic check.

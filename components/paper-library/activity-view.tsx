@@ -3,6 +3,11 @@
 import { useMemo, useState } from "react";
 
 import { formatModelName } from "@/lib/model-names";
+import {
+  getMetadataBoolean,
+  getMetadataNumber,
+  getMetadataString,
+} from "@/lib/metadata";
 import { isPaperRating, PAPER_RATING_LABELS } from "@/lib/paper-ratings";
 
 import { formatDateTime, formatLabel, getRatingClasses } from "./paper-ui";
@@ -156,7 +161,7 @@ export function ActivityView({
         </p>
         <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-[var(--desk-muted)]">
           Activity contains webhook diagnostics, job errors, and email delivery
-          state. Unlock controls to inspect it.
+          state. Enter curator mode to inspect it.
         </p>
       </div>
     );
@@ -1467,33 +1472,6 @@ function getRequestEnvironmentLabel(ip?: string | null) {
   }
 
   return "Production";
-}
-
-function getMetadataString(
-  metadata: Record<string, unknown> | null | undefined,
-  key: string,
-) {
-  const value = metadata?.[key];
-
-  return typeof value === "string" ? value : null;
-}
-
-function getMetadataNumber(
-  metadata: Record<string, unknown> | null | undefined,
-  key: string,
-) {
-  const value = metadata?.[key];
-
-  return typeof value === "number" ? value : null;
-}
-
-function getMetadataBoolean(
-  metadata: Record<string, unknown> | null | undefined,
-  key: string,
-) {
-  const value = metadata?.[key];
-
-  return typeof value === "boolean" ? value : null;
 }
 
 function formatSourceChipLabel(value: string) {

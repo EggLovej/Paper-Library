@@ -47,6 +47,26 @@ import type {
   ViewMode,
 } from "./types";
 
+const MAX_MANUAL_QUEUE_REQUESTS = 100;
+
+function getPublicPaperSnapshot(paper: Paper): Paper {
+  const publicPaper = { ...paper };
+
+  delete publicPaper.processing_error;
+  delete publicPaper.source;
+  delete publicPaper.source_paper_id;
+  delete publicPaper.source_message_id;
+  delete publicPaper.report_email_sent_at;
+  delete publicPaper.report_email_error;
+
+  if (publicPaper.latest_job) {
+    publicPaper.latest_job = { ...publicPaper.latest_job };
+    delete publicPaper.latest_job.last_error;
+  }
+
+  return publicPaper;
+}
+
 export function PaperLibraryClient() {
   const [url, setUrl] = useState("");
   const [submitState, setSubmitState] = useState<SubmitState>({
@@ -59,6 +79,14 @@ export function PaperLibraryClient() {
     status: "loading",
     papers: [],
   });
+  const papersRequestIdRef = useRef(0);
+  const clearAdminPaperData = useCallback(() => {
+    papersRequestIdRef.current += 1;
+    setPapersState((current) => ({
+      ...current,
+      papers: current.papers.map(getPublicPaperSnapshot),
+    }));
+  }, []);
   const {
     adminPassword,
     authMessage,
@@ -66,10 +94,17 @@ export function PaperLibraryClient() {
     handleLogout,
     isAdmin,
     isAuthBusy,
+    isSessionReady,
     setAdminPassword,
-  } = useAdminSession();
+  } = useAdminSession({ onBeforeLogout: clearAdminPaperData });
   const autoProcessTimeoutRef = useRef<number | null>(null);
-  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(() => {
+    if (typeof window === "undefined") {
+      return null;
+    }
+
+    return new URL(window.location.href).searchParams.get("paper");
+  });
   const [busyPaperIds, setBusyPaperIds] = useState<Set<string>>(new Set());
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isThemeChanging, setIsThemeChanging] = useState(false);
@@ -93,37 +128,46 @@ export function PaperLibraryClient() {
     enabled: isAdmin && viewMode === "activity",
   });
 
-  const fetchPapers = useCallback(async (): Promise<PapersState> => {
-    try {
-      const response = await fetch("/api/papers");
+  const fetchPapersPage = useCallback(
+    async (cursor: string | null) => {
+      const searchParams = new URLSearchParams({ limit: "50" });
+
+      if (cursor) {
+        searchParams.set("cursor", cursor);
+      }
+
+      const response = await fetch(`/api/papers?${searchParams.toString()}`);
       const result = (await response.json()) as {
         papers?: Paper[];
+        pagination?: {
+          hasMore?: boolean;
+          nextCursor?: string | null;
+        };
         error?: string;
       };
 
       if (!response.ok) {
-        return {
-          status: "error",
-          papers: [],
-          message: result.error ?? "The papers could not be loaded.",
-        };
+        throw new Error(result.error ?? "The papers could not be loaded.");
       }
 
+      const papers = result.papers ?? [];
+
       return {
-        status: "ready",
-        papers: result.papers ?? [],
+        papers: isAdmin ? papers : papers.map(getPublicPaperSnapshot),
+        hasMore: Boolean(result.pagination?.hasMore),
+        nextCursor: result.pagination?.nextCursor ?? null,
       };
-    } catch {
-      return {
-        status: "error",
-        papers: [],
-        message: "Could not reach the backend.",
-      };
-    }
-  }, []);
+    },
+    [isAdmin],
+  );
 
   const loadPapers = useCallback(
     async (options?: { silent?: boolean }) => {
+      const requestId = papersRequestIdRef.current + 1;
+      papersRequestIdRef.current = requestId;
+      const loadedPapers: Paper[] = [];
+      const seenCursors = new Set<string>();
+
       if (!options?.silent) {
         setPapersState((current) => ({
           status: "loading",
@@ -131,9 +175,49 @@ export function PaperLibraryClient() {
         }));
       }
 
-      setPapersState(await fetchPapers());
+      try {
+        let cursor: string | null = null;
+
+        while (true) {
+          const page = await fetchPapersPage(cursor);
+
+          if (papersRequestIdRef.current !== requestId) {
+            return;
+          }
+
+          loadedPapers.push(...page.papers);
+          setPapersState({
+            status: page.hasMore ? "loading" : "ready",
+            papers: [...loadedPapers],
+          });
+
+          if (!page.hasMore) {
+            return;
+          }
+
+          if (!page.nextCursor || seenCursors.has(page.nextCursor)) {
+            throw new Error("The papers endpoint returned an invalid cursor.");
+          }
+
+          seenCursors.add(page.nextCursor);
+          cursor = page.nextCursor;
+        }
+      } catch (error) {
+        if (papersRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        setPapersState({
+          status: "error",
+          papers: loadedPapers,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not reach the backend.",
+        });
+      }
     },
-    [fetchPapers],
+    [fetchPapersPage],
   );
 
   const runProcessingQueue = useCallback(
@@ -141,7 +225,7 @@ export function PaperLibraryClient() {
       if (!isAdmin) {
         setProcessState({
           status: "error",
-          message: "Super secret passphrase required.",
+          message: "Curator mode is required.",
         });
         return;
       }
@@ -158,34 +242,54 @@ export function PaperLibraryClient() {
       });
 
       try {
-        const limit = options?.limit ?? 1;
-        const response = await fetch(
-          `/api/jobs/process?limit=${encodeURIComponent(String(limit))}`,
-          {
-            method: "POST",
-          },
-        );
-        const result = (await response.json().catch(() => ({}))) as {
-          processed?: number;
-          error?: string;
-        };
+        const processAll = options?.limit === "all";
+        let processed = 0;
+        let requests = 0;
+        let queueDrained = false;
 
-        if (!response.ok) {
-          setProcessState({
-            status: "error",
-            message: result.error ?? "The processing queue could not be run.",
+        while (requests < MAX_MANUAL_QUEUE_REQUESTS) {
+          const response = await fetch("/api/jobs/process?limit=1", {
+            method: "POST",
           });
-          return;
+          const result = (await response.json().catch(() => ({}))) as {
+            processed?: number;
+            error?: string;
+          };
+
+          if (!response.ok) {
+            setProcessState({
+              status: "error",
+              message: result.error ?? "The processing queue could not be run.",
+            });
+            return;
+          }
+
+          const batchProcessed = result.processed ?? 0;
+          processed += batchProcessed;
+          requests += 1;
+          queueDrained = batchProcessed === 0;
+
+          if (!processAll || queueDrained) {
+            break;
+          }
+
+          setProcessState({
+            status: "running",
+            message: `Processed ${processed} queued paper${
+              processed === 1 ? "" : "s"
+            }; checking for more...`,
+          });
         }
 
-        const processed = result.processed ?? 0;
         setProcessState({
           status: "success",
           message:
             processed > 0
-              ? `Processed ${processed} queued paper${
-                  processed === 1 ? "" : "s"
-                }.`
+              ? queueDrained || !processAll
+                ? `Processed ${processed} queued paper${
+                    processed === 1 ? "" : "s"
+                  }.`
+                : `Processed ${processed} papers. Run the queue again to continue.`
               : "No ready papers in the queue.",
         });
         await loadPapers({ silent: true });
@@ -211,18 +315,18 @@ export function PaperLibraryClient() {
   }, [runProcessingQueue]);
 
   useEffect(() => {
-    let ignore = false;
+    if (!isSessionReady) {
+      return;
+    }
 
-    void fetchPapers().then((nextState) => {
-      if (!ignore) {
-        setPapersState(nextState);
-      }
-    });
+    const timeout = window.setTimeout(() => {
+      void loadPapers({ silent: true });
+    }, 0);
 
     return () => {
-      ignore = true;
+      window.clearTimeout(timeout);
     };
-  }, [fetchPapers]);
+  }, [isAdmin, isSessionReady, loadPapers]);
 
   useEffect(() => {
     return () => {
@@ -247,24 +351,6 @@ export function PaperLibraryClient() {
       window.clearTimeout(timeout);
     };
   }, [loadPapers, papersState.papers]);
-
-  useEffect(() => {
-    if (!selectedPaperId) {
-      return;
-    }
-
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setSelectedPaperId(null);
-      }
-    }
-
-    window.addEventListener("keydown", closeOnEscape);
-
-    return () => {
-      window.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [selectedPaperId]);
 
   useEffect(() => {
     if (submitState.status !== "success") {
@@ -300,7 +386,7 @@ export function PaperLibraryClient() {
     if (!isAdmin) {
       setSubmitState({
         status: "error",
-        message: "Super secret passphrase required.",
+        message: "Curator mode is required.",
       });
       return;
     }
@@ -419,7 +505,9 @@ export function PaperLibraryClient() {
       return;
     }
 
-    const shouldDelete = window.confirm(`Toss "${title}" from the sieve?`);
+    const shouldDelete = window.confirm(
+      `Permanently delete "${title}" from ArXiv Sieve? This cannot be undone.`,
+    );
 
     if (!shouldDelete) {
       return;
@@ -578,16 +666,12 @@ export function PaperLibraryClient() {
       const result = (await response.json().catch(() => ({}))) as {
         paper?: Partial<Paper> & { id: string };
         error?: string;
-        details?: string;
       };
 
       if (!response.ok) {
         setSubmitState({
           status: "error",
-          message:
-            result.details ??
-            result.error ??
-            "The report email could not be resent.",
+          message: result.error ?? "The report email could not be resent.",
         });
         await loadActivity();
         return;
@@ -765,8 +849,11 @@ export function PaperLibraryClient() {
         isThemeChanging ? "theme-changing" : ""
       }`}
     >
-      <div className="paper-app min-h-screen px-6 py-10 text-[var(--desk-ink)] transition-colors">
-        <div className="mx-auto grid min-h-screen w-full max-w-[96rem] gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
+      <div className="paper-app min-h-screen px-3 py-3 text-[var(--desk-ink)] transition-colors sm:px-4 sm:py-6 lg:px-6">
+        <div
+          id="paper-library-content"
+          className="mx-auto grid min-h-screen w-full max-w-[100rem] gap-3 sm:gap-5 lg:grid-cols-[15rem_minmax(0,1fr)]"
+        >
           <SidebarNavigation
             viewMode={viewMode}
             onViewModeChange={setViewMode}
@@ -774,7 +861,7 @@ export function PaperLibraryClient() {
           />
 
           <main className="min-w-0">
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-4 sm:gap-6">
               <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
                 <label className="relative flex min-h-12 flex-1 items-center rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] shadow-sm">
                   <span className="pl-4 text-[var(--desk-muted)]">Search</span>
@@ -858,7 +945,7 @@ export function PaperLibraryClient() {
               ) : null}
 
               <section className="flex flex-col gap-4">
-                <div className="flex flex-col gap-4 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-5 shadow-sm">
+                <div className="flex flex-col gap-3 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4 shadow-sm sm:gap-4 sm:p-5">
                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                     <div>
                       <h2 className="font-serif text-3xl font-semibold tracking-tight">
@@ -874,6 +961,13 @@ export function PaperLibraryClient() {
                           visibleProjectCount: visibleProjects.length,
                         })}
                       </p>
+                      {viewMode === "authors" || viewMode === "models" ? (
+                        <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--desk-muted)]">
+                          Personal interest uses only papers you have rated,
+                          combining verdict strength with the number of papers.
+                          Unrated papers are counted but do not affect the score.
+                        </p>
+                      ) : null}
                       {authorFilter || modelFilter || searchQuery.trim() ? (
                         <p className="mt-2 text-sm text-[var(--desk-muted)]">
                           {[
@@ -959,7 +1053,7 @@ export function PaperLibraryClient() {
                         }}
                         className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-4 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface-2)]"
                       >
-                        Sync
+                        Refresh
                       </button>
                     </div>
                   </div>
@@ -1041,8 +1135,10 @@ export function PaperLibraryClient() {
             </div>
           </main>
 
-          {selectedPaper ? (
-            <PaperDetailPanel
+        </div>
+
+        {selectedPaper ? (
+          <PaperDetailPanel
               isAdmin={isAdmin}
               key={selectedPaper.id}
               paper={selectedPaper}
@@ -1067,9 +1163,8 @@ export function PaperLibraryClient() {
                 (project) => project.paper_id === selectedPaper.id,
               )}
               busyProjectIdeaTexts={busyProjectIdeaTexts}
-            />
-          ) : null}
-        </div>
+          />
+        ) : null}
       </div>
     </div>
   );

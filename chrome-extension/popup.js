@@ -20,7 +20,7 @@
 
   function setBusy(isBusy) {
     submitButton.disabled = isBusy;
-    submitButton.textContent = isBusy ? "Adding..." : "Add to Sieve";
+    submitButton.textContent = isBusy ? "Adding..." : "Add paper";
   }
 
   const [tab] = await chrome.tabs.query({
@@ -47,7 +47,7 @@
 
   submitButton.addEventListener("click", async () => {
     setBusy(true);
-    setStatus("Sending to Sieve...", "neutral");
+    setStatus("Adding to ArXiv Sieve...", "neutral");
 
     try {
       const result = await clipper.submitPaper({
@@ -58,7 +58,7 @@
         ? ` · ${clipper.RATINGS.find((item) => item.value === ratingSelect.value).label}`
         : "";
 
-      setStatus(`Queued arXiv ${result.arxivId}${verdict}.`, "good");
+      setStatus(`Added arXiv ${result.arxivId}${verdict}.`, "good");
     } catch (error) {
       setStatus(error.message || "Could not add this paper.", "bad");
     } finally {

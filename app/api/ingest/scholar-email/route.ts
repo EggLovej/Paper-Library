@@ -1,17 +1,23 @@
 import { extractScholarInboxPaperUrls } from "@/lib/scholar-email";
 import { processPaperProcessingJobs } from "@/lib/jobs/paper-processing-jobs";
+import { getPublicPaperProcessingResult } from "@/lib/jobs/paper-processing-result";
 import { runScholarEmailPaperPipeline } from "@/lib/papers/scholar-email-pipeline";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
+import { isBearerTokenAuthorized } from "@/lib/auth/admin";
 import {
   getNonEmptyString,
+  getSafeApiError,
   invalidJsonResponse,
   missingSupabaseResponse,
+  safeApiErrorResponse,
 } from "@/lib/api/responses";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSanitizedErrorDiagnostic } from "@/lib/errors";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 300;
+const MAX_PAPERS_PER_EMAIL = 10;
 
 type ScholarEmailRequestBody = {
   messageId?: unknown;
@@ -21,13 +27,6 @@ type ScholarEmailRequestBody = {
   body?: unknown;
 };
 
-type IngestedMessageRow = {
-  id: string;
-  gmail_message_id: string;
-  thread_id: string | null;
-  status: string;
-};
-
 function isAuthorized(request: Request) {
   const secret = process.env.EMAIL_INGEST_SECRET ?? process.env.CRON_SECRET;
 
@@ -35,15 +34,7 @@ function isAuthorized(request: Request) {
     return true;
   }
 
-  if (!secret) {
-    return false;
-  }
-
-  const bearerToken = request.headers
-    .get("authorization")
-    ?.replace(/^Bearer\s+/i, "");
-
-  return bearerToken === secret;
+  return isBearerTokenAuthorized(request, secret);
 }
 
 function parseDate(value: string | null) {
@@ -95,9 +86,7 @@ async function updateMessageStatus({
       ...(paperUrls ? { paper_urls: paperUrls } : {}),
       error:
         status === "failed"
-          ? error instanceof Error
-            ? error.message
-            : "Unknown ingest error."
+          ? getSanitizedErrorDiagnostic(error).message
           : null,
       updated_at: new Date().toISOString(),
     })
@@ -138,13 +127,14 @@ export async function POST(request: Request) {
     .from("gmail_ingested_messages")
     .select("id, gmail_message_id, thread_id, status")
     .eq("gmail_message_id", messageId)
-    .maybeSingle<IngestedMessageRow>();
+    .maybeSingle();
 
   if (existingError) {
-    return Response.json(
-      { error: "The message could not be checked.", details: existingError.message },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(existingError, {
+      context: "check ingested Gmail message",
+      fallbackCode: "INGEST_MESSAGE_CHECK_FAILED",
+      fallbackMessage: "The message could not be checked.",
+    });
   }
 
   if (existingMessage?.status === "completed") {
@@ -177,13 +167,14 @@ export async function POST(request: Request) {
         status: "processing",
       })
       .select("id, gmail_message_id, thread_id, status")
-      .single<IngestedMessageRow>();
+      .single();
 
     if (insertError) {
-      return Response.json(
-        { error: "The message could not be recorded.", details: insertError.message },
-        { status: 500 },
-      );
+      return safeApiErrorResponse(insertError, {
+        context: "record ingested Gmail message",
+        fallbackCode: "INGEST_MESSAGE_RECORD_FAILED",
+        fallbackMessage: "The message could not be recorded.",
+      });
     }
 
     messageRow = insertedMessage;
@@ -196,6 +187,39 @@ export async function POST(request: Request) {
   }
 
   const paperUrls = extractScholarInboxPaperUrls(emailBody);
+
+  if (paperUrls.length > MAX_PAPERS_PER_EMAIL) {
+    const error = new Error(
+      `The email contained ${paperUrls.length} paper links; the limit is ${MAX_PAPERS_PER_EMAIL}.`,
+    );
+
+    await updateMessageStatus({
+      rowId: messageRow.id,
+      status: "failed",
+      error,
+    });
+    await logAdminAuditEvent(supabase, request, {
+      action: "gmail_ingest_failed",
+      resourceType: "gmail_message",
+      resourceId: messageRow.id,
+      metadata: {
+        source: "gmail_app_script",
+        messageId,
+        threadId,
+        reason: "paper_limit_exceeded",
+        paperUrlsFound: paperUrls.length,
+        paperLimit: MAX_PAPERS_PER_EMAIL,
+      },
+    });
+
+    return Response.json(
+      {
+        error: `An email can contain at most ${MAX_PAPERS_PER_EMAIL} paper links.`,
+        code: "EMAIL_PAPER_LIMIT_EXCEEDED",
+      },
+      { status: 413 },
+    );
+  }
 
   await logAdminAuditEvent(supabase, request, {
     action: "gmail_ingest_received",
@@ -219,10 +243,12 @@ export async function POST(request: Request) {
         submitPaperUrl(supabase, paperUrl, {
           auditSource: "gmail_app_script",
           sourceMessageId: messageId,
+          signal: request.signal,
         }),
       processJobs: (limit) =>
         processPaperProcessingJobs(supabase, limit, {
           source: "gmail_app_script",
+          signal: request.signal,
         }),
     });
 
@@ -248,6 +274,10 @@ export async function POST(request: Request) {
       },
     });
 
+    const publicProcessingError = pipeline.processingError
+      ? "One or more queued papers could not be processed."
+      : null;
+
     return Response.json({
       status: "completed",
       messageId,
@@ -256,8 +286,10 @@ export async function POST(request: Request) {
       papersQueued: pipeline.papersQueued,
       autoProcessLimit,
       papersProcessed: pipeline.processingResults.length,
-      processingResults: pipeline.processingResults,
-      processingError: pipeline.processingError,
+      processingResults: pipeline.processingResults.map(
+        getPublicPaperProcessingResult,
+      ),
+      processingError: publicProcessingError,
       results: pipeline.submissions,
     });
   } catch (error) {
@@ -276,20 +308,26 @@ export async function POST(request: Request) {
         messageId,
         threadId,
         paperUrlsFound: paperUrls.length,
-        error:
-          error instanceof Error ? error.message : "The email could not be ingested.",
+        error: getSanitizedErrorDiagnostic(error).message,
       },
+    });
+
+    const safeError = getSafeApiError(error, {
+      context: "ingest Scholar Inbox email",
+      fallbackCode: "EMAIL_INGEST_FAILED",
+      fallbackMessage: "The email could not be ingested.",
+      upstreamMessage:
+        "A linked paper source could not be reached. Please try again.",
     });
 
     return Response.json(
       {
-        error:
-          error instanceof Error ? error.message : "The email could not be ingested.",
+        ...safeError.body,
         messageId,
         threadId,
         paperUrlsFound: paperUrls.length,
       },
-      { status: 500 },
+      { status: safeError.status },
     );
   }
 }

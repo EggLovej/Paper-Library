@@ -1,7 +1,6 @@
 import {
   formatDate,
   formatLabel,
-  formatModelName,
   getPaperTitle,
   getRatingClasses,
 } from "./paper-ui";
@@ -35,8 +34,8 @@ export function PaperTable({
   onReprocess,
 }: PaperTableProps) {
   return (
-    <div className="grid gap-3">
-      <div className="hidden grid-cols-[minmax(0,1fr)_11rem_12rem_8rem_10rem] gap-3 px-4 text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)] lg:grid">
+    <div className="paper-table-container grid gap-3">
+      <div className="paper-table-header gap-3 px-4 text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
         <span>Paper</span>
         <span>Status</span>
         <span>Verdict</span>
@@ -52,27 +51,33 @@ export function PaperTable({
         return (
           <article
             key={paper.id}
-            role="button"
-            tabIndex={0}
-            className={`grid cursor-pointer gap-4 rounded-lg border bg-[var(--desk-surface)] p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--desk-warm)] hover:shadow-md lg:grid-cols-[minmax(0,1fr)_11rem_12rem_8rem_10rem] lg:items-center ${
+            className={`paper-table-row grid gap-3 rounded-lg border bg-[var(--desk-surface)] p-4 transition hover:border-[var(--desk-warm)] hover:bg-[var(--desk-surface-2)]/25 sm:gap-4 ${
               isSelected
                 ? "border-[var(--desk-accent)] ring-2 ring-[var(--desk-accent)]/20"
                 : "border-[var(--desk-border)]"
             }`}
-            onClick={() => onSelectPaper(paper.id)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                onSelectPaper(paper.id);
-              }
-            }}
           >
             <div className="min-w-0">
-              <div className="mb-2 flex flex-wrap items-center gap-2 lg:hidden">
+              <div className="paper-card-status mb-2 flex flex-wrap items-center gap-2">
                 <PaperStatusSummary paper={paper} />
               </div>
               <h3 className="font-serif text-lg font-semibold leading-6 text-[var(--desk-ink)]">
-                {displayTitle}
+                <button
+                  type="button"
+                  aria-label={`Open ${displayTitle}`}
+                  onClick={() => onSelectPaper(paper.id)}
+                  className="group rounded-sm text-left transition hover:text-[var(--desk-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--desk-accent)]"
+                >
+                  <span className="block group-hover:underline">
+                    {displayTitle}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="mt-2 block font-sans text-xs font-semibold uppercase tracking-wide text-[var(--desk-accent)]"
+                  >
+                    Open dossier
+                  </span>
+                </button>
               </h3>
               <p className="mt-1 line-clamp-1 text-sm text-[var(--desk-muted)]">
                 {paper.authors?.length
@@ -84,18 +89,15 @@ export function PaperTable({
                   href={paper.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-semibold text-[var(--desk-accent)] hover:underline"
+                  className="inline-flex min-h-10 items-center font-semibold text-[var(--desk-accent)] hover:underline"
                   onClick={(event) => event.stopPropagation()}
                 >
                   arXiv
                 </a>
-                {paper.processing_status === "completed" ? (
-                  <span>{formatModelName(paper.processing_model)}</span>
-                ) : null}
               </div>
             </div>
 
-            <div className="hidden lg:block">
+            <div className="paper-table-status">
               <PaperStatusSummary paper={paper} />
             </div>
 
@@ -126,7 +128,7 @@ export function PaperTable({
               className={
                 isAdmin
                   ? "flex flex-wrap items-center gap-2"
-                  : "hidden flex-wrap items-center gap-2 lg:flex"
+                  : "paper-table-source flex flex-wrap items-center gap-2"
               }
             >
               {!isAdmin ? (
@@ -142,9 +144,9 @@ export function PaperTable({
                     event.stopPropagation();
                     onDelete(paper.id, displayTitle);
                   }}
-                  className="min-h-9 rounded-md border border-red-200 bg-transparent px-3 text-sm font-medium text-[var(--desk-danger)] transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900 dark:hover:bg-red-950"
+                  className="min-h-10 rounded-md border border-red-200 bg-transparent px-3 text-sm font-medium text-[var(--desk-danger)] transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900 dark:hover:bg-red-950"
                 >
-                  Toss
+                  Delete permanently
                 </button>
               ) : null}
               {isAdmin && paper.processing_status === "failed" ? (
@@ -155,7 +157,7 @@ export function PaperTable({
                     event.stopPropagation();
                     onRetry(paper.id);
                   }}
-                  className="min-h-9 rounded-md border border-amber-200 bg-amber-50 px-3 text-sm font-medium text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900"
+                  className="min-h-10 rounded-md border border-amber-200 bg-amber-50 px-3 text-sm font-medium text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900"
                 >
                   Try again
                 </button>
@@ -168,7 +170,7 @@ export function PaperTable({
                     event.stopPropagation();
                     onReprocess(paper.id);
                   }}
-                  className="min-h-9 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Re-read
                 </button>

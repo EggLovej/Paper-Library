@@ -1,9 +1,12 @@
+import { getErrorMessage } from "./errors.ts";
 import type { PaperSummary } from "./paper-summary-prompt";
 import type { SupabaseServerClient } from "./supabase/server";
 
 type PaperGenerationRunStatus = "completed" | "failed";
 
 type RecordPaperGenerationRunInput = {
+  jobId: string;
+  claimToken: string;
   paperId: string;
   arxivId: string;
   model: string;
@@ -13,6 +16,7 @@ type RecordPaperGenerationRunInput = {
   output?: PaperSummary | null;
   latencyMs?: number | null;
   error?: string | null;
+  acceptanceStatus: "pending" | "discarded";
 };
 
 export async function recordPaperGenerationRun(
@@ -23,6 +27,8 @@ export async function recordPaperGenerationRun(
     const { data, error } = await supabase
       .from("paper_generation_runs")
       .insert({
+        job_id: input.jobId,
+        claim_token: input.claimToken,
         paper_id: input.paperId,
         arxiv_id: input.arxivId,
         model: input.model,
@@ -32,9 +38,10 @@ export async function recordPaperGenerationRun(
         latency_ms: input.latencyMs ?? null,
         status: input.status,
         error: input.error ?? null,
+        acceptance_status: input.acceptanceStatus,
       })
       .select("id")
-      .single<{ id: string }>();
+      .single();
 
     if (error) {
       console.warn("Paper generation run could not be recorded", {
@@ -49,8 +56,7 @@ export async function recordPaperGenerationRun(
 
     return { ok: true as const, runId: data.id, error: null };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown generation log error.";
+    const message = getErrorMessage(error, "Unknown generation log error.");
 
     console.warn("Paper generation run could not be recorded", {
       paperId: input.paperId,

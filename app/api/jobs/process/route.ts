@@ -1,11 +1,20 @@
 import { processPaperProcessingJobs } from "@/lib/jobs/paper-processing-jobs";
-import { missingSupabaseResponse } from "@/lib/api/responses";
+import { getPublicPaperProcessingResult } from "@/lib/jobs/paper-processing-result";
+import {
+  missingSupabaseResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
-import { isAdminRequest, isTrustedOriginRequest } from "@/lib/auth/admin";
+import {
+  isAdminRequest,
+  isBearerTokenAuthorized,
+  isTrustedOriginRequest,
+} from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
+const MAX_JOBS_PER_REQUEST = 1;
 
 function isAuthorized(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -14,7 +23,7 @@ function isAuthorized(request: Request) {
     return true;
   }
 
-  if (cronSecret && request.headers.get("authorization") === `Bearer ${cronSecret}`) {
+  if (isBearerTokenAuthorized(request, cronSecret)) {
     return true;
   }
 
@@ -24,10 +33,7 @@ function isAuthorized(request: Request) {
 function isBearerAuthorized(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
 
-  return (
-    Boolean(cronSecret) &&
-    request.headers.get("authorization") === `Bearer ${cronSecret}`
-  );
+  return isBearerTokenAuthorized(request, cronSecret);
 }
 
 function getLimit(request: Request) {
@@ -35,7 +41,7 @@ function getLimit(request: Request) {
   const limitParam = url.searchParams.get("limit") ?? "1";
 
   if (limitParam === "all") {
-    return Number.POSITIVE_INFINITY;
+    return MAX_JOBS_PER_REQUEST;
   }
 
   const parsedLimit = Number(limitParam);
@@ -44,7 +50,7 @@ function getLimit(request: Request) {
     return 1;
   }
 
-  return Math.max(parsedLimit, 1);
+  return Math.min(Math.max(parsedLimit, 1), MAX_JOBS_PER_REQUEST);
 }
 
 export async function POST(request: Request) {
@@ -64,17 +70,14 @@ export async function POST(request: Request) {
   try {
     results = await processPaperProcessingJobs(supabase, getLimit(request), {
       source: mode === "bearer" ? "queue_runner" : "app",
+      signal: request.signal,
     });
   } catch (error) {
-    return Response.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "The job runner failed unexpectedly.",
-      },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "run paper processing jobs",
+      fallbackCode: "PROCESSING_RUN_FAILED",
+      fallbackMessage: "The processing queue could not be run.",
+    });
   }
 
   await logAdminAuditEvent(supabase, request, {
@@ -89,7 +92,7 @@ export async function POST(request: Request) {
 
   return Response.json({
     processed: results.length,
-    results,
+    results: results.map(getPublicPaperProcessingResult),
   });
 }
 

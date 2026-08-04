@@ -3,10 +3,6 @@ import type { SupabaseServerClient } from "@/lib/supabase/server";
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const MAX_FAILED_ATTEMPTS = 5;
 
-type LoginAttemptRow = {
-  id: string;
-};
-
 export async function isLoginRateLimited(
   supabase: SupabaseServerClient | null,
   identifier: string,
@@ -21,8 +17,7 @@ export async function isLoginRateLimited(
     .select("id")
     .eq("identifier", identifier)
     .eq("success", false)
-    .gte("created_at", windowStart)
-    .returns<LoginAttemptRow[]>();
+    .gte("created_at", windowStart);
 
   if (error) {
     return false;

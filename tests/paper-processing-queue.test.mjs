@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import {
-  createPaperProcessingJobInsert,
-  getPaperProcessingFailureDisposition,
-} from "../lib/jobs/paper-processing-policy.ts";
+import { getPaperProcessingFailureDisposition } from "../lib/jobs/paper-processing-policy.ts";
+import { getPublicPaperProcessingResult } from "../lib/jobs/paper-processing-result.ts";
+import { ExternalRequestError } from "../lib/external-request.ts";
 import {
   classifyPaperProcessingError,
   PermanentPaperProcessingError,
@@ -61,27 +60,52 @@ test("permanent failures become terminal without using the remaining budget", ()
       .retryable,
     false,
   );
+  assert.deepEqual(
+    classifyPaperProcessingError(
+      new ExternalRequestError({
+        service: "arxiv",
+        code: "UPSTREAM_RESPONSE_TOO_LARGE",
+        message: "arXiv response exceeded the allowed size.",
+        retryable: false,
+      }),
+    ),
+    {
+      message: "arXiv response exceeded the allowed size.",
+      retryable: false,
+    },
+  );
+  assert.equal(
+    classifyPaperProcessingError(
+      new ExternalRequestError({
+        service: "gemini",
+        code: "UPSTREAM_TIMEOUT",
+        message: "Gemini request timed out.",
+        retryable: true,
+      }),
+    ).retryable,
+    true,
+  );
 });
 
-test("manual retry creates a fresh job with a reset attempt budget", () => {
-  const failedJob = {
-    id: "old-job",
-    status: "failed",
-    attempts: 4,
-    max_attempts: 4,
-  };
-  const retryInsert = createPaperProcessingJobInsert(
-    "paper-id",
-    "2608.00001",
+test("processing API results do not expose internal failure messages", () => {
+  assert.deepEqual(
+    getPublicPaperProcessingResult({
+      jobId: "job-1",
+      paperId: "paper-1",
+      arxivId: "2401.00001",
+      status: "retry_scheduled",
+      error: "relation internal_table does not exist password=secret",
+      errorCode: "UPSTREAM_TIMEOUT",
+    }),
+    {
+      jobId: "job-1",
+      paperId: "paper-1",
+      arxivId: "2401.00001",
+      status: "retry_scheduled",
+      error: "Paper processing did not complete.",
+      errorCode: "UPSTREAM_TIMEOUT",
+    },
   );
-
-  assert.equal(failedJob.status, "failed");
-  assert.deepEqual(retryInsert, {
-    paper_id: "paper-id",
-    arxiv_id: "2608.00001",
-    status: "pending",
-    attempts: 0,
-  });
 });
 
 test("database claim atomically recovers stale locks and fences workers", async () => {

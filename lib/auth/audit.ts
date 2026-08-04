@@ -1,4 +1,5 @@
 import type { SupabaseServerClient } from "@/lib/supabase/server";
+import type { Json } from "@/lib/supabase/database.types";
 
 import { getRequestIp, getRequestUserAgent } from "./request-metadata";
 
@@ -6,7 +7,7 @@ type AuditEvent = {
   action: string;
   resourceType?: string;
   resourceId?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: Json;
 };
 
 async function insertAuditEvent(

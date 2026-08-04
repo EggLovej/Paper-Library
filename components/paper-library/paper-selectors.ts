@@ -63,7 +63,7 @@ export function getResultSummary({
   }
 
   if (viewMode === "activity") {
-    return "Ingest, queue, email, and admin signals";
+    return "Ingest, processing, email, and curator activity";
   }
 
   return `${visiblePapersCount} shown of ${papersState.papers.length}`;
@@ -80,23 +80,25 @@ function getPaperRatingScore(rating?: string | null) {
     case "maybe":
       return 1;
     default:
-      return 0.5;
+      return null;
   }
 }
 
 function finalizeDirectoryItems(items: DirectoryItem[]) {
   return items.map((item) => {
-    const averageScore = item.count > 0 ? item.signalScore / item.count : 0;
+    const averageScore =
+      item.ratedCount > 0 ? item.signalScore / item.ratedCount : 0;
 
     return {
       ...item,
       averageScore,
-      score: averageScore * Math.log2(item.count + 1),
+      score:
+        item.ratedCount > 0 ? averageScore * Math.log2(item.count + 1) : 0,
     };
   });
 }
 
-export function sortDirectoryItems(items: DirectoryItem[], sort: DirectorySort) {
+function sortDirectoryItems(items: DirectoryItem[], sort: DirectorySort) {
   return [...items].sort((left, right) => {
     if (sort === "name") {
       return left.name.localeCompare(right.name);
@@ -124,6 +126,7 @@ export function buildAuthorItems(papers: Paper[]) {
       const current = items.get(author) ?? {
         name: author,
         count: 0,
+        ratedCount: 0,
         averageScore: 0,
         score: 0,
         signalScore: 0,
@@ -132,7 +135,8 @@ export function buildAuthorItems(papers: Paper[]) {
       items.set(author, {
         ...current,
         count: current.count + 1,
-        signalScore: current.signalScore + score,
+        ratedCount: current.ratedCount + (score === null ? 0 : 1),
+        signalScore: current.signalScore + (score ?? 0),
       });
     }
   }
@@ -150,15 +154,19 @@ export function buildModelItems(papers: Paper[]) {
     const current = items.get(model) ?? {
       name: model,
       count: 0,
+      ratedCount: 0,
       averageScore: 0,
       score: 0,
       signalScore: 0,
     };
 
+    const score = getPaperRatingScore(paper.rating);
+
     items.set(model, {
       ...current,
       count: current.count + 1,
-      signalScore: current.signalScore + getPaperRatingScore(paper.rating),
+      ratedCount: current.ratedCount + (score === null ? 0 : 1),
+      signalScore: current.signalScore + (score ?? 0),
     });
   }
 

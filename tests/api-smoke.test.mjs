@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises";
 import net from "node:net";
 import test from "node:test";
 
+import { signRatingAction } from "../lib/rating-action-tokens.ts";
+
 const READY_TIMEOUT_MS = 30_000;
 
 async function getFreePort() {
@@ -58,6 +60,7 @@ async function startTestServer() {
         ADMIN_SESSION_SECRET: "test-session-secret",
         APP_BASE_URL: baseUrl,
         EMAIL_INGEST_SECRET: "test-ingest-secret",
+        EMAIL_ACTION_SECRET: "test-email-action-secret",
         EXTENSION_API_SECRET: "test-extension-secret",
         NEXT_PUBLIC_SUPABASE_URL: "",
         SUPABASE_SERVICE_ROLE_KEY: "",
@@ -160,11 +163,11 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
   const authenticatedActivity = await fetch(`${server.baseUrl}/api/activity`, {
     headers: { Cookie: cookie },
   });
-  assert.equal(authenticatedActivity.status, 500);
-  assert.match(
-    (await authenticatedActivity.json()).error,
-    /Supabase is not configured/i,
-  );
+  assert.equal(authenticatedActivity.status, 503);
+  assert.deepEqual(await authenticatedActivity.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
 
   const resendReport = await fetch(
     `${server.baseUrl}/api/papers/test-paper/report-email/resend`,
@@ -176,8 +179,11 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
       },
     },
   );
-  assert.equal(resendReport.status, 500);
-  assert.match((await resendReport.json()).error, /Supabase is not configured/i);
+  assert.equal(resendReport.status, 503);
+  assert.deepEqual(await resendReport.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
 });
 
 test("configured API routes fail clearly when Supabase is missing", async (t) => {
@@ -185,15 +191,18 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
   t.after(() => server.close());
 
   const papersResponse = await fetch(`${server.baseUrl}/api/papers`);
-  assert.equal(papersResponse.status, 500);
-  assert.match((await papersResponse.json()).error, /Supabase is not configured/i);
+  assert.equal(papersResponse.status, 503);
+  assert.deepEqual(await papersResponse.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
 
   const projectsResponse = await fetch(`${server.baseUrl}/api/projects`);
-  assert.equal(projectsResponse.status, 500);
-  assert.match(
-    (await projectsResponse.json()).error,
-    /Supabase is not configured/i,
-  );
+  assert.equal(projectsResponse.status, 503);
+  assert.deepEqual(await projectsResponse.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
 
   const unauthenticatedProjectPost = await fetch(`${server.baseUrl}/api/projects`, {
     method: "POST",
@@ -226,11 +235,11 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
       body: JSON.stringify({ messageId: "test", body: "empty" }),
     },
   );
-  assert.equal(ingestMissingSupabase.status, 500);
-  assert.match(
-    (await ingestMissingSupabase.json()).error,
-    /Supabase is not configured/i,
-  );
+  assert.equal(ingestMissingSupabase.status, 503);
+  assert.deepEqual(await ingestMissingSupabase.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
 
   const extensionPreflight = await fetch(
     `${server.baseUrl}/api/extension/papers`,
@@ -277,11 +286,43 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
       }),
     },
   );
-  assert.equal(extensionMissingSupabase.status, 500);
-  assert.match(
-    (await extensionMissingSupabase.json()).error,
-    /Supabase is not configured/i,
+  assert.equal(extensionMissingSupabase.status, 503);
+  assert.deepEqual(await extensionMissingSupabase.json(), {
+    error: "Service unavailable.",
+    code: "SERVICE_UNAVAILABLE",
+  });
+
+  const previousActionSecret = process.env.EMAIL_ACTION_SECRET;
+  process.env.EMAIL_ACTION_SECRET = "test-email-action-secret";
+  const ratingToken = signRatingAction(
+    "12000000-0000-0000-0000-000000000099",
+    "interested",
   );
+
+  if (previousActionSecret === undefined) {
+    delete process.env.EMAIL_ACTION_SECRET;
+  } else {
+    process.env.EMAIL_ACTION_SECRET = previousActionSecret;
+  }
+
+  const ratingUrl = `${server.baseUrl}/api/papers/12000000-0000-0000-0000-000000000099/rate?rating=interested&token=${encodeURIComponent(ratingToken)}`;
+  const scannerGet = await fetch(ratingUrl);
+  assert.equal(scannerGet.status, 200);
+  assert.match(await scannerGet.text(), /Confirm Save/i);
+
+  const confirmationPost = await fetch(
+    `${server.baseUrl}/api/papers/12000000-0000-0000-0000-000000000099/rate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        rating: "interested",
+        token: ratingToken,
+      }),
+    },
+  );
+  assert.equal(confirmationPost.status, 503);
+  assert.match(await confirmationPost.text(), /Service unavailable/i);
 });
 
 test("signed email rating route records an email-link audit event", async () => {

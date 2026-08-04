@@ -84,12 +84,15 @@ test("generation tracking returns a stable run id without entering the critical 
   };
 
   const result = await recordPaperGenerationRun(supabase, {
+    jobId: "job-42",
+    claimToken: "claim-42",
     paperId: "paper-42",
     arxivId: "2401.00042",
     model: "gemini-2.5-flash",
     promptVersion: "summary-v1",
     promptText: "Summarize faithfully.",
     status: "completed",
+    acceptanceStatus: "pending",
     output: { title: "Tracked" },
     latencyMs: 123,
   });
@@ -98,4 +101,7 @@ test("generation tracking returns a stable run id without entering the critical 
   assert.equal(insertedRows[0].prompt_version, "summary-v1");
   assert.equal(insertedRows[0].model, "gemini-2.5-flash");
   assert.equal(insertedRows[0].latency_ms, 123);
+  assert.equal(insertedRows[0].job_id, "job-42");
+  assert.equal(insertedRows[0].claim_token, "claim-42");
+  assert.equal(insertedRows[0].acceptance_status, "pending");
 });
