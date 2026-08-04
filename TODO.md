@@ -171,7 +171,7 @@ Relevant files:
       path-filtered job.
 - [x] Cache dependencies without allowing cache state to hide missing build
       inputs.
-- [ ] Add branch protection so required deterministic checks cannot be skipped.
+- [x] Add branch protection so required deterministic checks cannot be skipped.
 
 Acceptance criteria:
 
