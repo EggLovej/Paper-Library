@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import net from "node:net";
 import test from "node:test";
 
 import { signRatingAction } from "../lib/rating-action-tokens.ts";
 
 const READY_TIMEOUT_MS = 30_000;
+const nextCliPath = fileURLToPath(
+  new URL("../node_modules/next/dist/bin/next", import.meta.url),
+);
 
 async function getFreePort() {
   const server = net.createServer();
@@ -28,7 +32,7 @@ async function waitForServer(baseUrl, child) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < READY_TIMEOUT_MS) {
-    assert.equal(child.exitCode, null, "Next dev server exited early");
+    assert.equal(child.exitCode, null, "Next production server exited early");
 
     try {
       const response = await fetch(`${baseUrl}/api/auth/session`);
@@ -43,15 +47,15 @@ async function waitForServer(baseUrl, child) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
-  throw new Error("Timed out waiting for the Next dev server.");
+  throw new Error("Timed out waiting for the Next production server.");
 }
 
 async function startTestServer() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(
-    process.platform === "win32" ? "npm.cmd" : "npm",
-    ["run", "start", "--", "--hostname", "127.0.0.1", "--port", String(port)],
+    process.execPath,
+    [nextCliPath, "start", "--hostname", "127.0.0.1", "--port", String(port)],
     {
       cwd: process.cwd(),
       env: {
