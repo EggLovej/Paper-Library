@@ -1,5 +1,9 @@
 import { isPaperRating } from "@/lib/paper-ratings";
-import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
+import {
+  invalidJsonResponse,
+  missingSupabaseResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -9,6 +13,9 @@ export const runtime = "nodejs";
 type RatingRequestBody = {
   rating?: unknown;
 };
+
+const MUTATED_PAPER_COLUMNS =
+  "id, arxiv_id, url, title, authors, abstract, summary_overview, summary_overview_easy, summary_overview_caveman, summary_contributions, summary_contributions_easy, summary_contributions_caveman, summary_prior_work_delta, summary_prior_work_delta_easy, summary_prior_work_delta_caveman, summary_project_ideas, rating, processing_status, processing_error, processing_model, source, source_paper_id, source_message_id, report_email_sent_at, report_email_error, created_at, updated_at";
 
 export async function PATCH(
   request: Request,
@@ -53,14 +60,15 @@ export async function PATCH(
       updated_at: new Date().toISOString(),
     })
     .eq("id", id)
-    .select("*")
+    .select(MUTATED_PAPER_COLUMNS)
     .maybeSingle();
 
   if (error) {
-    return Response.json(
-      { error: "The paper could not be updated.", details: error.message },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "update paper rating",
+      fallbackCode: "PAPER_UPDATE_FAILED",
+      fallbackMessage: "The paper could not be updated.",
+    });
   }
 
   if (!data) {
@@ -102,10 +110,11 @@ export async function DELETE(
     .maybeSingle();
 
   if (error) {
-    return Response.json(
-      { error: "The paper could not be deleted.", details: error.message },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "delete paper",
+      fallbackCode: "PAPER_DELETE_FAILED",
+      fallbackMessage: "The paper could not be deleted.",
+    });
   }
 
   if (!data) {

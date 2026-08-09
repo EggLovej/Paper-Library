@@ -1,172 +1,112 @@
-import { logSystemAuditEvent } from "@/lib/auth/audit";
-import { processPaper } from "@/lib/paper-processing";
-import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { logSystemAuditEvent } from "../auth/audit.ts";
+import {
+  processPaper,
+  type PaperProcessingCollaborators,
+} from "../paper-processing.ts";
+import type { Tables } from "../supabase/database.types.ts";
+import type { SupabaseServerClient } from "../supabase/server.ts";
 
-type PaperProcessingJob = {
-  id: string;
-  paper_id: string;
-  arxiv_id: string;
-  attempts: number;
+import { getPaperProcessingFailureDisposition } from "./paper-processing-policy.ts";
+import type { PaperProcessingJobResult } from "./paper-processing-result.ts";
+
+type PaperProcessingJob = Pick<
+  Tables<"paper_processing_jobs">,
+  "id" | "paper_id" | "arxiv_id" | "attempts" | "max_attempts"
+> & {
+  locked_at: string;
+  claim_token: string;
 };
 
 type ProcessPaperProcessingJobsOptions = {
   source?: string;
+  signal?: AbortSignal;
+  processing?: PaperProcessingCollaborators;
 };
-
-const RETRY_DELAYS_MS = [
-  2 * 60_000,
-  60 * 60_000,
-  24 * 60 * 60_000,
-];
-
-export async function enqueuePaperProcessingJob(
-  supabase: SupabaseServerClient,
-  paperId: string,
-  arxivId: string,
-) {
-  const { data: existingJob, error: existingJobError } = await supabase
-    .from("paper_processing_jobs")
-    .select("id, status")
-    .eq("paper_id", paperId)
-    .in("status", ["pending", "processing"])
-    .maybeSingle<{ id: string; status: string }>();
-
-  if (existingJobError) {
-    throw new Error(existingJobError.message);
-  }
-
-  if (existingJob) {
-    return existingJob;
-  }
-
-  const { data, error } = await supabase
-    .from("paper_processing_jobs")
-    .insert({
-      paper_id: paperId,
-      arxiv_id: arxivId,
-      status: "pending",
-    })
-    .select("id, status")
-    .single<{ id: string; status: string }>();
-
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return data;
-}
 
 async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
   const staleLockCutoff = new Date(Date.now() - 15 * 60_000).toISOString();
 
-  await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "pending",
-      locked_at: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("status", "processing")
-    .lt("locked_at", staleLockCutoff);
-
-  const { data: jobs, error: loadError } = await supabase
-    .from("paper_processing_jobs")
-    .select("id, paper_id, arxiv_id, attempts")
-    .eq("status", "pending")
-    .lte("run_after", new Date().toISOString())
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .returns<PaperProcessingJob[]>();
-
-  if (loadError) {
-    throw new Error(loadError.message);
-  }
-
-  const job = jobs?.[0];
-
-  if (!job) {
-    return null;
-  }
-
-  const { data: claimedJob, error: claimError } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "processing",
-      attempts: job.attempts + 1,
-      locked_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.id)
-    .eq("status", "pending")
-    .select("id, paper_id, arxiv_id, attempts")
-    .maybeSingle<PaperProcessingJob>();
+  const { data, error: claimError } = await supabase.rpc(
+    "claim_next_paper_processing_job",
+    {
+      p_stale_before: staleLockCutoff,
+    },
+  );
 
   if (claimError) {
     throw new Error(claimError.message);
   }
 
-  return claimedJob;
+  const claimedJob = data?.[0];
+
+  if (!claimedJob) {
+    return null;
+  }
+
+  return {
+    id: claimedJob.job_id,
+    paper_id: claimedJob.paper_id,
+    arxiv_id: claimedJob.arxiv_id,
+    attempts: claimedJob.attempts,
+    max_attempts: claimedJob.max_attempts,
+    locked_at: claimedJob.locked_at,
+    claim_token: claimedJob.claim_token,
+  } satisfies PaperProcessingJob;
 }
 
 async function markJobCompleted(
   supabase: SupabaseServerClient,
-  jobId: string,
+  job: PaperProcessingJob,
 ) {
-  const { error } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "completed",
-      completed_at: new Date().toISOString(),
-      locked_at: null,
-      last_error: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", jobId);
+  const { data, error } = await supabase.rpc(
+    "complete_paper_processing_attempt",
+    {
+      p_job_id: job.id,
+      p_claim_token: job.claim_token,
+    },
+  );
 
   if (error) {
     throw new Error(error.message);
   }
+
+  return data === true;
 }
 
 async function markJobFailed(
   supabase: SupabaseServerClient,
   job: PaperProcessingJob,
   errorMessage: string,
+  retryable: boolean,
 ) {
-  const retryDelayMs =
-    RETRY_DELAYS_MS[job.attempts - 1] ??
-    RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1];
-  const runAfter = new Date(Date.now() + retryDelayMs);
-
-  const { error } = await supabase
-    .from("paper_processing_jobs")
-    .update({
-      status: "pending",
-      run_after: runAfter.toISOString(),
-      locked_at: null,
-      last_error: errorMessage,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.id);
+  const disposition = getPaperProcessingFailureDisposition({
+    attempts: job.attempts,
+    maxAttempts: job.max_attempts,
+    retryable,
+  });
+  const terminal = disposition.outcome === "failed";
+  const { data, error } = await supabase.rpc(
+    "fail_paper_processing_attempt",
+    {
+      p_job_id: job.id,
+      p_claim_token: job.claim_token,
+      p_terminal: terminal,
+      p_error: errorMessage,
+      ...(disposition.outcome === "retry"
+        ? { p_next_run_after: disposition.nextRunAfter }
+        : {}),
+    },
+  );
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const { error: paperError } = await supabase
-    .from("papers")
-    .update({
-      processing_status: "pending",
-      processing_error: errorMessage,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.paper_id);
-
-  if (paperError) {
-    throw new Error(paperError.message);
+  if (data !== true) {
+    return { outcome: "lease_lost" as const };
   }
 
-  return runAfter.toISOString();
+  return disposition;
 }
 
 export async function processPaperProcessingJobs(
@@ -175,14 +115,7 @@ export async function processPaperProcessingJobs(
   options: ProcessPaperProcessingJobsOptions = {},
 ) {
   const source = options.source ?? "queue_runner";
-  const results: Array<{
-    jobId: string;
-    paperId: string;
-    arxivId: string;
-    status: string;
-    nextRunAfter?: string;
-    error?: string;
-  }> = [];
+  const results: PaperProcessingJobResult[] = [];
 
   for (let index = 0; index < limit; index += 1) {
     const job = await claimNextPaperProcessingJob(supabase);
@@ -200,16 +133,26 @@ export async function processPaperProcessingJobs(
         paperId: job.paper_id,
         arxivId: job.arxiv_id,
         attempt: job.attempts,
+        maxAttempts: job.max_attempts,
       },
     });
 
-    const result = await processPaper(supabase, job.paper_id, job.arxiv_id);
+    const result = await processPaper(supabase, {
+      jobId: job.id,
+      paperId: job.paper_id,
+      arxivId: job.arxiv_id,
+      claimToken: job.claim_token,
+    }, {
+      ...options.processing,
+      signal: options.signal,
+    });
+    let resultStatus: string;
     let nextRunAfter: string | undefined;
 
-    if (result.status === "completed") {
-      await markJobCompleted(supabase, job.id);
+    if (result.status === "lease_lost") {
+      resultStatus = "lease_lost";
       await logSystemAuditEvent(supabase, {
-        action: "paper_processing_job_completed",
+        action: "paper_processing_job_lease_lost",
         resourceType: "paper_processing_job",
         resourceId: job.id,
         metadata: {
@@ -217,16 +160,52 @@ export async function processPaperProcessingJobs(
           paperId: job.paper_id,
           arxivId: job.arxiv_id,
           attempt: job.attempts,
+          maxAttempts: job.max_attempts,
+          generationRunId: result.generationRunId,
+          errorCode: result.errorCode,
+        },
+      });
+    } else if (result.status === "completed") {
+      const finalized = await markJobCompleted(supabase, job);
+      resultStatus = finalized ? "completed" : "lease_lost";
+      await logSystemAuditEvent(supabase, {
+        action: finalized
+          ? "paper_processing_job_completed"
+          : "paper_processing_job_lease_lost",
+        resourceType: "paper_processing_job",
+        resourceId: job.id,
+        metadata: {
+          source,
+          paperId: job.paper_id,
+          arxivId: job.arxiv_id,
+          attempt: job.attempts,
+          maxAttempts: job.max_attempts,
+          generationRunId: result.generationRunId,
+          reportEmailStatus: result.reportEmail.status,
         },
       });
     } else {
-      nextRunAfter = await markJobFailed(
+      const disposition = await markJobFailed(
         supabase,
         job,
         result.error ?? "Unknown processing error.",
+        result.retryable,
       );
+      nextRunAfter =
+        disposition.outcome === "retry"
+          ? disposition.nextRunAfter
+          : undefined;
+      resultStatus =
+        disposition.outcome === "retry"
+          ? "retry_scheduled"
+          : disposition.outcome;
       await logSystemAuditEvent(supabase, {
-        action: "paper_processing_job_retry_scheduled",
+        action:
+          disposition.outcome === "retry"
+            ? "paper_processing_job_retry_scheduled"
+            : disposition.outcome === "failed"
+              ? "paper_processing_job_failed"
+              : "paper_processing_job_lease_lost",
         resourceType: "paper_processing_job",
         resourceId: job.id,
         metadata: {
@@ -234,7 +213,13 @@ export async function processPaperProcessingJobs(
           paperId: job.paper_id,
           arxivId: job.arxiv_id,
           attempt: job.attempts,
+          maxAttempts: job.max_attempts,
           nextRunAfter,
+          retryable: result.retryable,
+          generationRunId: result.generationRunId,
+          ...(disposition.outcome === "failed"
+            ? { reason: disposition.reason }
+            : {}),
           error: result.error ?? "Unknown processing error.",
         },
       });
@@ -244,9 +229,18 @@ export async function processPaperProcessingJobs(
       jobId: job.id,
       paperId: job.paper_id,
       arxivId: job.arxiv_id,
-      status: result.status,
+      status: resultStatus,
       ...(nextRunAfter ? { nextRunAfter } : {}),
-      ...(result.error ? { error: result.error } : {}),
+      ...("error" in result && result.error ? { error: result.error } : {}),
+      ...("errorCode" in result && result.errorCode
+        ? { errorCode: result.errorCode }
+        : {}),
+      ...(result.generationRunId
+        ? { generationRunId: result.generationRunId }
+        : {}),
+      ...(result.status === "completed"
+        ? { reportEmailStatus: result.reportEmail.status }
+        : {}),
     });
   }
 

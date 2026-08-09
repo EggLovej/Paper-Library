@@ -20,7 +20,12 @@ export function redactSensitiveUrl(rawUrl: string) {
 export function redactSensitiveText(text: string, secrets: string[] = []) {
   let redactedText = text
     .replace(/([?&]sha_key=)[^&"'<>\s]+/gi, "$1[REDACTED]")
-    .replace(/(sha_key["']?\s*[:=]\s*["']?)[^"',&<>\s]+/gi, "$1[REDACTED]");
+    .replace(/(sha_key["']?\s*[:=]\s*["']?)[^"',&<>\s]+/gi, "$1[REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(
+      /((?:api[_-]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^"',&<>\s]+/gi,
+      "$1[REDACTED]",
+    );
 
   for (const secret of secrets) {
     if (secret) {

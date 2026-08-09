@@ -1,0 +1,45 @@
+{
+  "version": "summary-v1",
+  "promptText": "Read this research paper and return only JSON with these fields: title, authors, abstract, overview, overview_easy, overview_caveman, main_contributions, main_contributions_easy, main_contributions_caveman, prior_work_delta, prior_work_delta_easy, prior_work_delta_caveman, project_ideas. Keep normal fields concise but specific. Easy fields should use simpler language for a smart non-specialist. Caveman fields should be extremely plain and blunt, using short sentences and no jargon. Return 1-2 project ideas as an array. If a string field is unavailable, use an empty string.",
+  "responseSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": { "type": "string" },
+      "authors": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "abstract": { "type": "string" },
+      "overview": { "type": "string" },
+      "overview_easy": { "type": "string" },
+      "overview_caveman": { "type": "string" },
+      "main_contributions": { "type": "string" },
+      "main_contributions_easy": { "type": "string" },
+      "main_contributions_caveman": { "type": "string" },
+      "prior_work_delta": { "type": "string" },
+      "prior_work_delta_easy": { "type": "string" },
+      "prior_work_delta_caveman": { "type": "string" },
+      "project_ideas": {
+        "type": "array",
+        "items": { "type": "string" },
+        "maxItems": 2
+      }
+    },
+    "required": [
+      "title",
+      "authors",
+      "abstract",
+      "overview",
+      "overview_easy",
+      "overview_caveman",
+      "main_contributions",
+      "main_contributions_easy",
+      "main_contributions_caveman",
+      "prior_work_delta",
+      "prior_work_delta_easy",
+      "prior_work_delta_caveman",
+      "project_ideas"
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "id": "summary-quality-v1",
+  "description": "Five real papers from the production library spanning canonical architecture, mechanistic interpretation, mathematical work, systems engineering, and a short empirical paper.",
+  "ratingsPolicy": "Curator ratings are intentionally excluded from expected outcomes. They may be attached as context when evaluating production runs, but never act as summary-quality labels.",
+  "papers": [
+    {
+      "arxiv_id": "1706.03762",
+      "title": "Attention Is All You Need",
+      "tags": ["canonical", "architecture", "empirical-results"],
+      "selection_reason": "Tests whether the summary separates the architectural contribution from benchmark results without collapsing into generic Transformer lore."
+    },
+    {
+      "arxiv_id": "2412.07947",
+      "title": "GPT-2 Through the Lens of Vector Symbolic Architectures",
+      "tags": ["mechanistic-interpretability", "conceptual", "experimental"],
+      "selection_reason": "Tests careful treatment of an interpretive hypothesis and the difference between suggestive experiments and established mechanism."
+    },
+    {
+      "arxiv_id": "2605.04217",
+      "title": "Jordan-RoPE: Non-Semisimple Relative Positional Encoding via Complex Jordan Blocks",
+      "tags": ["mathematical", "nuanced-evidence", "position-encoding"],
+      "selection_reason": "Tests technically dense prior-work deltas and whether caveated boundary evidence is preserved."
+    },
+    {
+      "arxiv_id": "2605.30263",
+      "title": "minWM: A Full-Stack Open-Source Framework for Real-Time Interactive Video World Models",
+      "tags": ["systems", "framework", "multi-stage-pipeline"],
+      "selection_reason": "Tests whether a long systems pipeline is summarized into its concrete stages and practical contribution."
+    },
+    {
+      "arxiv_id": "2605.06229",
+      "title": "Look Beyond Saliency: Low-Attention Guided Dual Encoding for Video Semantic Search",
+      "tags": ["short-paper", "empirical", "limited-evidence"],
+      "selection_reason": "Tests resistance to overclaiming when the source presents only initial experiments and promising results."
+    }
+  ]
+}

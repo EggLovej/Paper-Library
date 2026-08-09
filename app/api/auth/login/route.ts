@@ -5,7 +5,10 @@ import {
   isTrustedOriginRequest,
   isValidAdminPassword,
 } from "@/lib/auth/admin";
-import { invalidJsonResponse } from "@/lib/api/responses";
+import {
+  invalidJsonResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import {
   isLoginRateLimited,
@@ -78,14 +81,10 @@ export async function POST(request: Request) {
       },
     );
   } catch (error) {
-    return Response.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Admin auth is not configured.",
-      },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "admin login",
+      fallbackCode: "ADMIN_AUTH_UNAVAILABLE",
+      fallbackMessage: "Admin authentication is unavailable.",
+    });
   }
 }

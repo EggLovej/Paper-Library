@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import {
   COMPLEXITY_OPTIONS,
@@ -45,6 +46,15 @@ const DOSSIER_TABS: Array<{ value: DossierTab; label: string }> = [
   { value: "details", label: "Details" },
 ];
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+
 export function PaperDetailPanel({
   isAdmin,
   paper,
@@ -68,6 +78,114 @@ export function PaperDetailPanel({
   const [activeTab, setActiveTab] = useState<DossierTab>("digest");
   const [complexityMode, setComplexityMode] =
     useState<ComplexityMode>("normal");
+  const dialogRef = useRef<HTMLElement>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const background = document.getElementById("paper-library-content");
+    const hadBackgroundInert = background?.hasAttribute("inert") ?? false;
+    const previousAriaHidden = background?.getAttribute("aria-hidden") ?? null;
+    const previousBodyOverflow = document.body.style.overflow;
+
+    if (background) {
+      background.setAttribute("inert", "");
+      background.setAttribute("aria-hidden", "true");
+    }
+
+    document.body.style.overflow = "hidden";
+
+    dialogRef.current?.focus();
+
+    return () => {
+      if (background) {
+        if (!hadBackgroundInert) {
+          background.removeAttribute("inert");
+        }
+        if (previousAriaHidden === null) {
+          background.removeAttribute("aria-hidden");
+        } else {
+          background.setAttribute("aria-hidden", previousAriaHidden);
+        }
+      }
+
+      document.body.style.overflow = previousBodyOverflow;
+      previouslyFocused?.focus();
+    };
+  }, []);
+
+  useEffect(() => {
+    function handleDialogKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+
+      if (event.key !== "Tab" || !dialogRef.current) {
+        return;
+      }
+
+      const focusableElements = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((element) => element.getClientRects().length > 0);
+
+      if (!focusableElements.length) {
+        event.preventDefault();
+        dialogRef.current.focus();
+        return;
+      }
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+      const activeElement = document.activeElement;
+
+      if (
+        event.shiftKey &&
+        (activeElement === firstElement || activeElement === dialogRef.current)
+      ) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleDialogKeyDown);
+    return () => document.removeEventListener("keydown", handleDialogKeyDown);
+  }, []);
+
+  function handleTabKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex = index;
+
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % DOSSIER_TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + DOSSIER_TABS.length) % DOSSIER_TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = DOSSIER_TABS.length - 1;
+    } else {
+      return;
+    }
+
+    event.preventDefault();
+    setActiveTab(DOSSIER_TABS[nextIndex].value);
+    tabRefs.current[nextIndex]?.focus();
+  }
 
   const tabContent = useMemo(() => {
     return {
@@ -94,7 +212,7 @@ export function PaperDetailPanel({
 
   return (
     <div
-      className="fixed inset-0 z-40 bg-zinc-950/30 p-4 backdrop-blur-sm dark:bg-black/70"
+      className="fixed inset-0 z-40 bg-zinc-950/30 p-0 backdrop-blur-sm dark:bg-black/70 sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -102,14 +220,16 @@ export function PaperDetailPanel({
       }}
     >
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="mx-auto flex h-full max-w-7xl flex-col overflow-hidden rounded-xl border border-[var(--desk-border)] bg-[var(--desk-surface)] shadow-2xl"
+        tabIndex={-1}
+        className="mx-auto flex h-full max-w-7xl flex-col overflow-hidden border border-[var(--desk-border)] bg-[var(--desk-surface)] shadow-2xl sm:rounded-xl"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="shrink-0 border-b border-[var(--desk-border)] bg-[var(--desk-surface)]/95 px-5 py-4 backdrop-blur">
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+        <header className="shrink-0 border-b border-[var(--desk-border)] bg-[var(--desk-surface)]/95 px-4 py-3 backdrop-blur sm:px-5 sm:py-4">
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start lg:gap-4">
             <div className="min-w-0">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <StatusPill status={paper.processing_status} />
@@ -129,10 +249,10 @@ export function PaperDetailPanel({
                   </span>
                 ) : null}
               </div>
-              <h2 className="line-clamp-2 font-serif text-2xl font-semibold leading-8 text-[var(--desk-ink)] lg:text-3xl">
+              <h2 className="font-serif text-xl font-semibold leading-7 text-[var(--desk-ink)] sm:line-clamp-2 sm:text-2xl sm:leading-8 lg:text-3xl">
                 {title}
               </h2>
-              <p className="mt-1 line-clamp-1 text-sm text-[var(--desk-muted)]">
+              <p className="mt-1 line-clamp-2 text-sm text-[var(--desk-muted)] sm:line-clamp-1">
                 {paper.authors?.length
                   ? paper.authors.join(", ")
                   : "Authors pending"}
@@ -140,6 +260,21 @@ export function PaperDetailPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="order-first min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-4 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface-2)] lg:order-last"
+              >
+                Close
+              </button>
+              <a
+                href={paper.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-10 items-center rounded-md bg-[var(--desk-accent)] px-4 text-sm font-medium text-white transition hover:brightness-110"
+              >
+                Open PDF on arXiv
+              </a>
               {isAdmin ? (
                 <RatingPicker
                   value={paper.rating}
@@ -148,64 +283,82 @@ export function PaperDetailPanel({
                   onChange={onRatingChange}
                 />
               ) : null}
-              <a
-                href={paper.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-10 items-center rounded-md bg-[var(--desk-accent)] px-4 text-sm font-medium text-white transition hover:brightness-110"
-              >
-                Open PDF
-              </a>
-              {isAdmin && paper.processing_status === "failed" ? (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onRetry}
-                  className="min-h-10 rounded-md border border-amber-200 bg-amber-50 px-4 text-sm font-medium text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200 dark:hover:bg-amber-900"
-                >
-                  Try again
-                </button>
-              ) : null}
-              {isAdmin && paper.processing_status === "completed" ? (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onReprocess}
-                  className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface-2)] px-4 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Re-read
-                </button>
-              ) : null}
               {isAdmin ? (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onDelete}
-                  className="min-h-10 rounded-md border border-red-200 bg-transparent px-4 text-sm font-medium text-[var(--desk-danger)] transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900 dark:hover:bg-red-950"
-                >
-                  Toss
-                </button>
+                <details className="relative order-4 lg:order-none">
+                  <summary className="flex min-h-10 list-none items-center rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface-2)] px-4 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface)]">
+                    More
+                  </summary>
+                  <div className="absolute right-0 top-full z-20 mt-2 grid min-w-48 gap-1 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-2 shadow-xl">
+                    {paper.processing_status === "failed" ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={onRetry}
+                        className="min-h-10 rounded-md px-3 text-left text-sm font-medium text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200 dark:hover:bg-amber-950"
+                      >
+                        Try again
+                      </button>
+                    ) : null}
+                    {paper.processing_status === "completed" ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={onReprocess}
+                        className="min-h-10 rounded-md px-3 text-left text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Re-read
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={onDelete}
+                      className="min-h-10 rounded-md px-3 text-left text-sm font-medium text-[var(--desk-danger)] transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-red-950"
+                    >
+                      Delete permanently
+                    </button>
+                  </div>
+                </details>
               ) : null}
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-4 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface-2)]"
-              >
-                Close
-              </button>
             </div>
           </div>
 
-          <div className="mt-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="mt-3 flex flex-col gap-3 sm:mt-4 xl:flex-row xl:items-center xl:justify-between">
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)] sm:hidden">
+              Dossier section
+              <select
+                value={activeTab}
+                onChange={(event) =>
+                  setActiveTab(event.target.value as DossierTab)
+                }
+                className="min-h-11 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium normal-case tracking-normal text-[var(--desk-ink)] outline-none focus:border-[var(--desk-accent)] focus:ring-2 focus:ring-teal-100 dark:focus:ring-teal-950"
+              >
+                {DOSSIER_TABS.map((tab) => (
+                  <option key={tab.value} value={tab.value}>
+                    {tab.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <nav
               aria-label="Dossier sections"
-              className="flex gap-2 overflow-x-auto pb-1"
+              role="tablist"
+              className="hidden gap-2 sm:flex sm:flex-wrap"
             >
-              {DOSSIER_TABS.map((tab) => (
+              {DOSSIER_TABS.map((tab, index) => (
                 <button
                   key={tab.value}
+                  ref={(element) => {
+                    tabRefs.current[index] = element;
+                  }}
                   type="button"
+                  role="tab"
+                  id={`dossier-tab-${tab.value}`}
+                  aria-selected={activeTab === tab.value}
+                  aria-controls={`dossier-panel-${tab.value}`}
+                  tabIndex={activeTab === tab.value ? 0 : -1}
                   onClick={() => setActiveTab(tab.value)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
                   className={`min-h-10 shrink-0 rounded-md border px-3 text-sm font-medium transition ${
                     activeTab === tab.value
                       ? "border-[var(--desk-accent)] bg-[var(--desk-surface-2)] text-[var(--desk-accent)]"
@@ -221,11 +374,16 @@ export function PaperDetailPanel({
               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
                 Explanation lens
               </span>
-              <div className="inline-flex w-fit rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1">
+              <div
+                role="group"
+                aria-label="Explanation lens"
+                className="grid w-full grid-cols-3 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1 sm:inline-flex sm:w-fit"
+              >
                 {COMPLEXITY_OPTIONS.map((option) => (
                   <button
                     key={option.value}
                     type="button"
+                    aria-pressed={complexityMode === option.value}
                     onClick={() => setComplexityMode(option.value)}
                     className={`min-h-8 rounded-md px-3 text-sm font-medium transition ${
                       complexityMode === option.value
@@ -241,8 +399,14 @@ export function PaperDetailPanel({
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
-          <div className="mx-auto max-w-4xl">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-6">
+          <div
+            role="tabpanel"
+            id={`dossier-panel-${activeTab}`}
+            aria-labelledby={`dossier-tab-${activeTab}`}
+            tabIndex={0}
+            className="mx-auto max-w-4xl outline-none"
+          >
             {activeTab === "digest" ? (
               <ReadingSection title="Digest" value={tabContent.digest} />
             ) : null}
@@ -273,7 +437,7 @@ export function PaperDetailPanel({
           </div>
         </div>
 
-        <footer className="shrink-0 border-t border-[var(--desk-border)] bg-[var(--desk-surface)]/95 px-5 py-3 backdrop-blur">
+        <footer className="shrink-0 border-t border-[var(--desk-border)] bg-[var(--desk-surface)]/95 px-4 py-3 backdrop-blur sm:px-5">
           <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
             <button
               type="button"

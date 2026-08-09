@@ -11,7 +11,7 @@ Local dev-mode Chrome extension for adding arXiv papers to ArXiv Sieve.
 5. Select this `chrome-extension` folder.
 6. Open the extension options and save:
    - Sieve app URL, for example `https://paperadar.app`
-   - the same `EXTENSION_API_SECRET`
+   - the same extension connection secret (`EXTENSION_API_SECRET`)
 
 ## Use
 

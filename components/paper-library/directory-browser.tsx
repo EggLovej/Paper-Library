@@ -18,6 +18,7 @@ export function DirectoryControls({
           <button
             key={value}
             type="button"
+            aria-pressed={layout === value}
             onClick={() => onLayoutChange(value)}
             className={`min-h-8 rounded px-3 text-sm font-medium capitalize transition ${
               layout === value
@@ -36,7 +37,7 @@ export function DirectoryControls({
           onChange={(event) => onSortChange(event.target.value as DirectorySort)}
           className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm text-[var(--desk-ink)] outline-none transition focus:border-[var(--desk-accent)] focus:ring-2 focus:ring-teal-100 dark:focus:ring-teal-950"
         >
-          <option value="score">Rank score</option>
+          <option value="score">Personal interest</option>
           <option value="count">Paper count</option>
           <option value="name">Name</option>
         </select>
@@ -72,7 +73,7 @@ export function DirectoryBrowser({
         <div className="hidden grid-cols-[minmax(0,1fr)_7rem_7rem_8rem] gap-3 border-b border-[var(--desk-border)] px-4 py-3 text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)] sm:grid">
           <span>Name</span>
           <span>Papers</span>
-          <span>Score</span>
+          <span>Interest</span>
           <span>Action</span>
         </div>
         {items.map((item) => (
@@ -158,7 +159,7 @@ function DirectoryScore({
     <span className="flex w-full flex-col gap-2">
       <span className="flex items-baseline justify-between gap-3">
         <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
-          Rank
+          Interest
         </span>
         <span className={`font-serif text-2xl font-semibold ${tone.text}`}>
           {formatDirectoryScore(item.score)}
@@ -171,8 +172,10 @@ function DirectoryScore({
         />
       </span>
       <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--desk-muted)]">
-        <span>Avg {formatDirectoryScore(item.averageScore)}</span>
-        <span>Signal {formatDirectoryScore(item.signalScore)}</span>
+        <span>
+          Rated {item.ratedCount} of {item.count}
+        </span>
+        <span>Verdict avg {formatDirectoryScore(item.averageScore)}</span>
       </span>
     </span>
   );

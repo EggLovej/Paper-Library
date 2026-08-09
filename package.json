@@ -7,7 +7,16 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "typecheck": "next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "test": "npm run build && npm run test:unit",
+    "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:db-integration": "node --experimental-strip-types --test tests/database/*.test.mjs",
+    "test:browser": "npm run build && playwright test",
+    "test:eval": "python3 -m unittest discover -s evals -p 'test_*.py'",
+    "db:types": "node scripts/generate-database-types.mjs",
+    "db:types:check": "node scripts/generate-database-types.mjs --check",
+    "eval:summary": ".venv/bin/python evals/run_summary_eval.py --output artifacts/summary-eval.json",
+    "eval:summary:recent": ".venv/bin/python evals/run_summary_eval.py --recent-runs --limit 20 --log-mlflow"
   },
   "dependencies": {
     "@google/genai": "^2.7.0",
@@ -18,12 +27,15 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "pg": "8.16.3",
+    "supabase": "2.111.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

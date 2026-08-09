@@ -1,0 +1,61 @@
+name: Summary quality
+
+on:
+  pull_request:
+    paths:
+      - "config/paper-generation.json"
+      - "config/paper-summary.json"
+      - "evals/**"
+      - "lib/paper-processing.ts"
+      - "lib/paper-generation-runs.ts"
+      - "lib/paper-summary-prompt.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: summary-quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixed-evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s evals -p 'test_*.py'
+
+  networked-evaluation:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+    steps:
+      - name: Explain a credential-free skip
+        if: env.GEMINI_API_KEY == ''
+        run: echo "::notice::GEMINI_API_KEY is not configured; skipping the paid networked evaluation."
+      - uses: actions/checkout@v6
+        if: env.GEMINI_API_KEY != ''
+      - uses: actions/setup-python@v6
+        if: env.GEMINI_API_KEY != ''
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: evals/requirements.txt
+      - if: env.GEMINI_API_KEY != ''
+        run: pip install -r evals/requirements.txt
+      - if: env.GEMINI_API_KEY != ''
+        run: python evals/run_summary_eval.py --output artifacts/summary-eval.json
+      - uses: actions/upload-artifact@v4
+        if: always() && env.GEMINI_API_KEY != ''
+        with:
+          name: summary-quality-results
+          path: artifacts/summary-eval.json
+          if-no-files-found: warn

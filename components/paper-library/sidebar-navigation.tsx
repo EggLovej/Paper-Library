@@ -1,4 +1,7 @@
+"use client";
+
 import Image from "next/image";
+import { useRef } from "react";
 
 import type { PaperCounts, ViewMode } from "./types";
 
@@ -29,27 +32,82 @@ export function SidebarNavigation({
     { value: "models", label: "Models", count: paperCounts.models },
     { value: "activity", label: "Activity", count: paperCounts.activity },
   ];
+  const mobileNavigationRef = useRef<HTMLDetailsElement>(null);
+  const activeItem =
+    mainItems.find((item) => item.value === viewMode) ?? mainItems[0];
 
   return (
-    <aside className="rounded-xl border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4 shadow-sm lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">
-      <div className="flex flex-col items-center border-b border-[var(--desk-border)] pb-5 text-center">
-        <Image
-          src="/logo.webp"
-          alt="ArXiv Sieve"
-          width={332}
-          height={240}
-          priority
-          className="h-auto w-40 rounded-md object-contain"
-        />
-        <h1 className="mt-2 font-serif text-3xl font-semibold text-[var(--desk-ink)]">
-          ArXiv Sieve
-        </h1>
-        <p className="mt-3 text-sm leading-6 text-[var(--desk-muted)]">
+    <>
+      <header className="relative z-30 flex min-h-16 items-center justify-between gap-3 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 py-2 lg:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          <Image
+            src="/logo.webp"
+            alt=""
+            width={332}
+            height={240}
+            preload
+            sizes="40px"
+            className="h-auto w-10 shrink-0 rounded object-contain"
+          />
+          <div className="min-w-0">
+            <p className="truncate font-serif text-lg font-semibold leading-5 text-[var(--desk-ink)]">
+              ArXiv Sieve
+            </p>
+            <p className="truncate text-xs text-[var(--desk-muted)]">
+              {activeItem.label} · {activeItem.count}
+            </p>
+          </div>
+        </div>
+
+        <details ref={mobileNavigationRef} className="group relative shrink-0">
+          <summary className="flex min-h-11 list-none items-center gap-2 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface-2)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--desk-accent)]">
+            Views
+            <span aria-hidden="true" className="text-xs text-[var(--desk-muted)]">
+              ▾
+            </span>
+          </summary>
+          <nav
+            aria-label="Paper views"
+            className="absolute right-0 top-full mt-2 grid w-64 gap-1 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-2 shadow-xl"
+          >
+            {mainItems.map((item) => (
+              <SidebarButton
+                key={item.value}
+                label={item.label}
+                count={item.count}
+                isActive={viewMode === item.value}
+                onClick={() => {
+                  onViewModeChange(item.value);
+                  mobileNavigationRef.current?.removeAttribute("open");
+                }}
+              />
+            ))}
+          </nav>
+        </details>
+      </header>
+
+      <aside className="hidden rounded-xl border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4 lg:sticky lg:top-6 lg:block lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">
+      <div className="border-b border-[var(--desk-border)] pb-4 text-left">
+        <div className="flex items-center gap-3">
+          <Image
+            src="/logo.webp"
+            alt=""
+            width={332}
+            height={240}
+            preload
+            sizes="64px"
+            className="h-auto w-16 shrink-0 rounded-md object-contain"
+          />
+          <h1 className="whitespace-nowrap font-serif text-xl font-semibold leading-tight text-[var(--desk-ink)]">
+            ArXiv Sieve
+          </h1>
+        </div>
+        <p className="mt-2 text-xs leading-5 text-[var(--desk-muted)]">
           Sort papers before they rot in your inbox.
         </p>
       </div>
 
-      <nav aria-label="Paper views" className="mt-5 grid gap-1">
+      <nav aria-label="Paper views" className="mt-4 grid gap-1">
         {mainItems.map((item) => (
           <SidebarButton
             key={item.value}
@@ -60,7 +118,8 @@ export function SidebarNavigation({
           />
         ))}
       </nav>
-    </aside>
+      </aside>
+    </>
   );
 }
 
@@ -78,6 +137,7 @@ function SidebarButton({
   return (
     <button
       type="button"
+      aria-current={isActive ? "page" : undefined}
       onClick={onClick}
       className={`flex min-h-10 w-full items-center justify-between rounded-md px-3 text-left text-sm font-medium transition ${
         isActive

@@ -62,10 +62,6 @@ function getTrustedOrigins(request: Request) {
   return new Set([requestOrigin, ...configuredOrigins]);
 }
 
-export function getAdminPassword() {
-  return process.env.ADMIN_PASSWORD ?? null;
-}
-
 export function createAdminSessionToken() {
   const secret = getAdminSessionSecret();
 
@@ -82,7 +78,7 @@ export function createAdminSessionToken() {
   return `${encodedPayload}.${sign(encodedPayload, secret)}`;
 }
 
-export function verifyAdminSessionToken(token: string | null | undefined) {
+function verifyAdminSessionToken(token: string | null | undefined) {
   const secret = getAdminSessionSecret();
 
   if (!secret || !token) {
@@ -116,7 +112,7 @@ export function verifyAdminSessionToken(token: string | null | undefined) {
   }
 }
 
-export function getAdminCookieValue(request: Request) {
+function getAdminCookieValue(request: Request) {
   const cookieHeader = request.headers.get("cookie");
 
   if (!cookieHeader) {
@@ -137,6 +133,22 @@ export function getAdminCookieValue(request: Request) {
 
 export function isAdminRequest(request: Request) {
   return verifyAdminSessionToken(getAdminCookieValue(request));
+}
+
+function getBearerToken(request: Request) {
+  return (
+    request.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ??
+    null
+  );
+}
+
+export function isBearerTokenAuthorized(
+  request: Request,
+  secret: string | null | undefined,
+) {
+  const token = getBearerToken(request);
+
+  return Boolean(secret && token && safeEqual(token, secret));
 }
 
 export function isTrustedOriginRequest(request: Request) {
@@ -192,7 +204,7 @@ export function clearAdminCookie() {
 }
 
 export function isValidAdminPassword(password: string) {
-  const configuredPassword = getAdminPassword();
+  const configuredPassword = process.env.ADMIN_PASSWORD ?? null;
 
   if (!configuredPassword) {
     throw new Error("Admin auth is not configured. Add ADMIN_PASSWORD.");

@@ -1,91 +1,22 @@
-import { missingSupabaseResponse } from "@/lib/api/responses";
+import {
+  missingSupabaseResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { isAdminRequest, unauthorizedResponse } from "@/lib/auth/admin";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getMetadataString } from "@/lib/metadata";
+import {
+  createSupabaseServerClient,
+  getSingleRelation,
+} from "@/lib/supabase/server";
+import type { Tables } from "@/lib/supabase/database.types";
 
 export const runtime = "nodejs";
 
-type IngestedMessageRow = {
-  id: string;
-  gmail_message_id: string;
-  thread_id: string | null;
-  subject: string | null;
-  received_at: string | null;
-  status: string;
-  paper_urls: string[] | null;
-  error: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-type ActivityJobRow = {
-  id: string;
-  paper_id: string;
-  arxiv_id: string;
-  status: string;
-  attempts: number;
-  run_after: string | null;
-  locked_at: string | null;
-  completed_at: string | null;
-  last_error: string | null;
-  created_at: string;
-  updated_at: string;
-  paper?: {
-    id: string;
-    title: string | null;
-    arxiv_id: string;
-    processing_status: string | null;
-    processing_model: string | null;
-    report_email_sent_at: string | null;
-    report_email_error: string | null;
-  } | null;
-};
-
-type EmailReportRow = {
-  id: string;
-  arxiv_id: string;
-  title: string | null;
-  processing_status: string | null;
-  processing_model: string | null;
-  report_email_sent_at: string | null;
-  report_email_error: string | null;
-  created_at: string;
-  updated_at: string | null;
-};
-
-type AuditEventRow = {
-  id: string;
-  action: string;
-  resource_type: string | null;
-  resource_id: string | null;
-  metadata: Record<string, unknown> | null;
-  ip_address: string | null;
-  user_agent: string | null;
-  created_at: string;
-};
-
-type AuditResourcePaperRow = {
-  id: string;
-  arxiv_id: string;
-  title: string | null;
-};
-
-type AuditSavedProjectIdeaRow = {
-  id: string;
-  paper_id: string;
-  idea_text: string;
-  paper?:
-    | {
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }
-    | Array<{
-        id: string;
-        arxiv_id: string;
-        title: string | null;
-      }>
-    | null;
-};
+type AuditResourcePaper = Pick<Tables<"papers">, "id" | "arxiv_id" | "title">;
+type AuditSavedProject = Pick<
+  Tables<"saved_project_ideas">,
+  "id" | "paper_id" | "idea_text"
+> & { paper: AuditResourcePaper | null };
 
 const INGEST_COLUMNS =
   "id, gmail_message_id, thread_id, subject, received_at, status, paper_urls, error, created_at, updated_at";
@@ -96,6 +27,7 @@ const JOB_COLUMNS = `
   arxiv_id,
   status,
   attempts,
+  max_attempts,
   run_after,
   locked_at,
   completed_at,
@@ -141,34 +73,30 @@ export async function GET(request: Request) {
       .from("gmail_ingested_messages")
       .select(INGEST_COLUMNS)
       .order("created_at", { ascending: false })
-      .limit(25)
-      .returns<IngestedMessageRow[]>(),
+      .limit(25),
     supabase
       .from("paper_processing_jobs")
       .select(JOB_COLUMNS)
       .order("created_at", { ascending: false })
-      .limit(30)
-      .returns<ActivityJobRow[]>(),
+      .limit(30),
     supabase
       .from("papers")
       .select(REPORT_COLUMNS)
       .in("processing_status", ["completed", "failed"])
       .order("updated_at", { ascending: false })
-      .limit(30)
-      .returns<EmailReportRow[]>(),
+      .limit(30),
     supabase
       .from("admin_audit_events")
       .select(AUDIT_COLUMNS)
       .order("created_at", { ascending: false })
-      .limit(100)
-      .returns<AuditEventRow[]>(),
+      .limit(100),
     supabase
       .from("admin_audit_events")
       .select("created_at")
       .eq("action", "processing_queue_run")
       .order("created_at", { ascending: false })
       .limit(1)
-      .maybeSingle<{ created_at: string }>(),
+      .maybeSingle(),
   ]);
 
   const error =
@@ -179,13 +107,11 @@ export async function GET(request: Request) {
     queueRunResult.error;
 
   if (error) {
-    return Response.json(
-      {
-        error: "Activity data could not be loaded.",
-        details: error.message,
-      },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "load activity",
+      fallbackCode: "ACTIVITY_LOAD_FAILED",
+      fallbackMessage: "Activity data could not be loaded.",
+    });
   }
 
   const ingestedMessages = ingestsResult.data ?? [];
@@ -219,8 +145,11 @@ export async function GET(request: Request) {
         .map(normalizeUuid),
     ),
   ];
-  const auditPaperById = new Map<string, AuditResourcePaperRow>();
-  const savedProjectById = new Map<string, AuditSavedProjectIdeaRow>();
+  const auditPaperById = new Map<
+    string,
+    AuditResourcePaper
+  >();
+  const savedProjectById = new Map<string, AuditSavedProject>();
 
   if (savedProjectIdeaIds.length > 0) {
     const { data: savedProjects, error: savedProjectsError } = await supabase
@@ -237,17 +166,14 @@ export async function GET(request: Request) {
           )
         `,
       )
-      .in("id", savedProjectIdeaIds)
-      .returns<AuditSavedProjectIdeaRow[]>();
+      .in("id", savedProjectIdeaIds);
 
     if (savedProjectsError) {
-      return Response.json(
-        {
-          error: "Activity data could not be loaded.",
-          details: savedProjectsError.message,
-        },
-        { status: 500 },
-      );
+      return safeApiErrorResponse(savedProjectsError, {
+        context: "load activity saved projects",
+        fallbackCode: "ACTIVITY_LOAD_FAILED",
+        fallbackMessage: "Activity data could not be loaded.",
+      });
     }
 
     for (const project of savedProjects ?? []) {
@@ -266,17 +192,14 @@ export async function GET(request: Request) {
     const { data: auditPapers, error: auditPapersError } = await supabase
       .from("papers")
       .select("id, arxiv_id, title")
-      .in("id", auditPaperIds)
-      .returns<AuditResourcePaperRow[]>();
+      .in("id", auditPaperIds);
 
     if (auditPapersError) {
-      return Response.json(
-        {
-          error: "Activity data could not be loaded.",
-          details: auditPapersError.message,
-        },
-        { status: 500 },
-      );
+      return safeApiErrorResponse(auditPapersError, {
+        context: "load activity audit papers",
+        fallbackCode: "ACTIVITY_LOAD_FAILED",
+        fallbackMessage: "Activity data could not be loaded.",
+      });
     }
 
     for (const paper of auditPapers ?? []) {
@@ -321,7 +244,7 @@ export async function GET(request: Request) {
         event.resource_type === "saved_project_idea" && event.resource_id
           ? savedProjectById.get(normalizeUuid(event.resource_id))
           : null;
-      const savedProjectPaper = getSavedProjectPaper(savedProject);
+      const savedProjectPaper = getSingleRelation(savedProject?.paper);
       const metadataPaperId = getMetadataString(event.metadata, "paperId");
       const metadataPaperTitle = getMetadataString(event.metadata, "paperTitle");
       const metadataArxivId = getMetadataString(event.metadata, "arxivId");
@@ -347,25 +270,4 @@ export async function GET(request: Request) {
 
 function normalizeUuid(value: string) {
   return value.trim().toLowerCase();
-}
-
-function getMetadataString(
-  metadata: Record<string, unknown> | null | undefined,
-  key: string,
-) {
-  const value = metadata?.[key];
-
-  return typeof value === "string" ? value : null;
-}
-
-function getSavedProjectPaper(project?: AuditSavedProjectIdeaRow | null) {
-  if (!project?.paper) {
-    return null;
-  }
-
-  if (Array.isArray(project.paper)) {
-    return project.paper[0] ?? null;
-  }
-
-  return project.paper;
 }

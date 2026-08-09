@@ -1,42 +1,32 @@
-import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
+import {
+  invalidJsonResponse,
+  missingSupabaseResponse,
+  safeApiErrorResponse,
+} from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
 import { sendPaperReportEmail } from "@/lib/email/paper-report";
 import { formatModelName } from "@/lib/model-names";
+import { getSanitizedErrorDiagnostic } from "@/lib/errors";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import type { Tables } from "@/lib/supabase/database.types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-type ReportPaperRow = {
-  id: string;
-  arxiv_id: string;
-  title: string | null;
-  authors: string[] | null;
-  abstract: string | null;
-  summary_overview: string | null;
-  summary_contributions: string | null;
-  summary_prior_work_delta: string | null;
-  summary_project_ideas: string[] | null;
-  processing_status: string | null;
-  processing_model: string | null;
-};
+type ReportPaper = Pick<
+  Tables<"papers">,
+  | "processing_status"
+  | "summary_overview"
+  | "summary_contributions"
+  | "summary_prior_work_delta"
+  | "processing_model"
+>;
 
-const REPORT_PAPER_COLUMNS = [
-  "id",
-  "arxiv_id",
-  "title",
-  "authors",
-  "abstract",
-  "summary_overview",
-  "summary_contributions",
-  "summary_prior_work_delta",
-  "summary_project_ideas",
-  "processing_status",
-  "processing_model",
-].join(", ");
+const REPORT_PAPER_COLUMNS =
+  "id, arxiv_id, title, authors, abstract, summary_overview, summary_contributions, summary_prior_work_delta, summary_project_ideas, processing_status, processing_model";
 
-function getMissingReportField(paper: ReportPaperRow) {
+function getMissingReportField(paper: ReportPaper) {
   if (paper.processing_status !== "completed") {
     return "paper is not completed";
   }
@@ -92,13 +82,14 @@ export async function POST(
     .from("papers")
     .select(REPORT_PAPER_COLUMNS)
     .eq("id", id)
-    .maybeSingle<ReportPaperRow>();
+    .maybeSingle();
 
   if (loadError) {
-    return Response.json(
-      { error: "The paper could not be loaded.", details: loadError.message },
-      { status: 500 },
-    );
+    return safeApiErrorResponse(loadError, {
+      context: "load paper for report email",
+      fallbackCode: "PAPER_LOAD_FAILED",
+      fallbackMessage: "The paper could not be loaded.",
+    });
   }
 
   if (!paper) {
@@ -127,6 +118,8 @@ export async function POST(
       priorWorkDelta: paper.summary_prior_work_delta!,
       projectIdeas: paper.summary_project_ideas ?? [],
       model: formatModelName(paper.processing_model!),
+    }, {
+      signal: request.signal,
     });
 
     if (emailResult.status !== "sent") {
@@ -161,13 +154,12 @@ export async function POST(
       .single();
 
     if (updateError) {
-      return Response.json(
-        {
-          error: "The report email was sent, but the paper could not be updated.",
-          details: updateError.message,
-        },
-        { status: 500 },
-      );
+      return safeApiErrorResponse(updateError, {
+        context: "record report email delivery",
+        fallbackCode: "REPORT_EMAIL_STATE_UPDATE_FAILED",
+        fallbackMessage:
+          "The report email was sent, but its delivery state could not be updated.",
+      });
     }
 
     await logAdminAuditEvent(supabase, request, {
@@ -184,13 +176,12 @@ export async function POST(
 
     return Response.json({ status: "sent", paper: updatedPaper });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown report email error.";
+    const diagnostic = getSanitizedErrorDiagnostic(error);
 
     await supabase
       .from("papers")
       .update({
-        report_email_error: message,
+        report_email_error: diagnostic.message,
         updated_at: new Date().toISOString(),
       })
       .eq("id", paper.id);
@@ -203,13 +194,20 @@ export async function POST(
         source: "app",
         arxivId: paper.arxiv_id,
         model: paper.processing_model,
-        error: message,
+        error: diagnostic.message,
+        code: diagnostic.code ?? null,
+        status: diagnostic.status ?? null,
+        retryable: diagnostic.retryable ?? null,
       },
     });
 
-    return Response.json(
-      { error: "The report email could not be sent.", details: message },
-      { status: 502 },
-    );
+    return safeApiErrorResponse(error, {
+      context: "send report email",
+      fallbackCode: "REPORT_EMAIL_SEND_FAILED",
+      fallbackMessage: "The report email could not be sent.",
+      fallbackStatus: 502,
+      upstreamMessage:
+        "The report email service is unavailable. Please try again.",
+    });
   }
 }

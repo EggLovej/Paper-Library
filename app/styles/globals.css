@@ -5,19 +5,21 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --font-system-sans: Arial, Helvetica, sans-serif;
+  --font-system-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-system-sans);
+  --font-mono: var(--font-system-mono);
 }
 
 body {
   background: var(--desk-bg, var(--background));
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-system-sans);
 }
 
 button:not(:disabled),
@@ -44,15 +46,52 @@ a[href] {
 }
 
 :root:has(.dark) {
-  --desk-bg: #11100d;
-  --desk-surface: #1b1914;
-  --desk-surface-2: #262217;
+  --desk-bg: #0e100e;
+  --desk-surface: #191c18;
+  --desk-surface-2: #272c25;
   --desk-ink: #f3ead8;
-  --desk-muted: #a8a095;
-  --desk-border: #3a3428;
-  --desk-accent: #2dd4bf;
-  --desk-warm: #f59e0b;
+  --desk-muted: #b2aa9d;
+  --desk-border: #41493e;
+  --desk-accent: #4fc1b3;
+  --desk-warm: #d7a04b;
   --desk-danger: #f87171;
+}
+
+.paper-table-container {
+  container-type: inline-size;
+}
+
+.paper-table-header,
+.paper-table-status,
+.paper-table-source {
+  display: none;
+}
+
+@container (min-width: 62rem) {
+  .paper-table-header,
+  .paper-table-row {
+    grid-template-columns: minmax(15rem, 1fr) 9rem 10rem 7rem 8rem;
+  }
+
+  .paper-table-header {
+    display: grid;
+  }
+
+  .paper-table-row {
+    align-items: center;
+  }
+
+  .paper-card-status {
+    display: none;
+  }
+
+  .paper-table-status {
+    display: block;
+  }
+
+  .paper-table-source {
+    display: flex;
+  }
 }
 
 .paper-app {

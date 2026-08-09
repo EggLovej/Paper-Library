@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { requestJson } from "./api-client";
 import type { ActivityData, ActivityState } from "./types";
 
 export function useActivity({ enabled }: { enabled: boolean }) {
@@ -21,19 +22,17 @@ export function useActivity({ enabled }: { enabled: boolean }) {
     }));
 
     try {
-      const response = await fetch("/api/activity");
-      const result = (await response.json().catch(() => ({}))) as
-        | ActivityData
-        | { error?: string };
+      const result = await requestJson<unknown>(
+        "/api/activity",
+        undefined,
+        "Activity could not be loaded.",
+      );
 
-      if (!response.ok || !isActivityData(result)) {
+      if (!isActivityData(result)) {
         setActivityState({
           status: "error",
           activity: null,
-          message:
-            "error" in result && result.error
-              ? result.error
-              : "Activity could not be loaded.",
+          message: "Activity could not be loaded.",
         });
         return;
       }
@@ -42,14 +41,21 @@ export function useActivity({ enabled }: { enabled: boolean }) {
         status: "ready",
         activity: result,
       });
-    } catch {
+    } catch (error) {
       setActivityState({
         status: "error",
         activity: null,
-        message: "Could not reach the activity endpoint.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not reach the activity endpoint.",
       });
     }
   }, [enabled]);
+
+  const clearActivity = useCallback(() => {
+    setActivityState({ status: "idle", activity: null });
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
@@ -67,6 +73,7 @@ export function useActivity({ enabled }: { enabled: boolean }) {
 
   return {
     activityState,
+    clearActivity,
     loadActivity,
   };
 }
