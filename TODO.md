@@ -269,11 +269,11 @@ Relevant files:
 
 ### Restore a clean, reviewable Git state
 
-- [ ] Reconcile local `main` with `origin/main` without losing current work.
-- [ ] Separate the existing working tree into coherent commits by concern.
-- [ ] Use precise commit messages and correct existing documentation/copy typos
+- [x] Reconcile local `main` with `origin/main` without losing current work.
+- [x] Separate the existing working tree into coherent commits by concern.
+- [x] Use precise commit messages and correct existing documentation/copy typos
       when touched.
-- [ ] Confirm generated artifacts, secrets, local databases, caches, and test
+- [x] Confirm generated artifacts, secrets, local databases, caches, and test
       output remain ignored.
 - [ ] End with a clean working tree and a branch that can be reviewed or merged
       normally.
