@@ -198,6 +198,27 @@ status used by branch protection. Dependency caches are keyed by
 in the separately path-filtered `Summary quality` workflow and is not part of
 the regular credential-free suite.
 
+### Offline boundary
+
+After locked npm dependencies and the Playwright browser are installed,
+`npm run build`, the unit/evaluation suites, and `npm run test:browser` require
+no outbound network access. Browser tests communicate only with their loopback
+Next.js server and mock application API responses. The interface uses explicit
+Arial/Helvetica and system-monospace stacks; lint rejects `next/font/google` so
+a font change cannot silently reintroduce a build-time download. A locally
+bundled font may be added later through `next/font/local`.
+
+The following setup or intentionally networked operations remain outside that
+offline boundary:
+
+- `npm ci` and `npx playwright install` download dependencies when their caches
+  are cold.
+- Supabase database checks need Docker and may pull the pinned local-stack and
+  type-generator images when they are not already present.
+- `npm run eval:summary` downloads the fixed papers from arXiv and calls Gemini;
+  the recent-run variant additionally reads Supabase and may report to MLflow.
+- Deployments and production ingestion call their configured external services.
+
 ## Why It Exists
 
 Scholar alerts are easy to ignore because each email is a tiny decision tax. ArXiv Sieve turns that stream into a queue, extracts the useful parts, and makes triage fast enough that reading actually happens.

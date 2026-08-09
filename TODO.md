@@ -288,10 +288,10 @@ Acceptance criteria:
 
 ### Make builds independent of live font downloads
 
-- [ ] Self-host the required font files or use a reliable system-font fallback
+- [x] Self-host the required font files or use a reliable system-font fallback
       that does not require build-time network access.
-- [ ] Verify a clean production build with outbound network access disabled.
-- [ ] Document any remaining required network inputs for deterministic checks.
+- [x] Verify a clean production build with outbound network access disabled.
+- [x] Document any remaining required network inputs for deterministic checks.
 
 Acceptance criteria:
 
