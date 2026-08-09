@@ -245,12 +245,12 @@ Relevant files:
 
 ### Split and simplify the evaluation runner
 
-- [ ] Separate fixed-dataset generation, recent-run loading, judge execution,
+- [x] Separate fixed-dataset generation, recent-run loading, judge execution,
       threshold evaluation, artifact writing, and MLflow reporting.
-- [ ] Define typed data contracts for evaluation rows and configuration.
-- [ ] Add tests around orchestration failures, candidate reuse, partial judge
+- [x] Define typed data contracts for evaluation rows and configuration.
+- [x] Add tests around orchestration failures, candidate reuse, partial judge
       failures, and artifact compatibility.
-- [ ] Document the limitations of a five-paper, LLM-as-judge gate and the process
+- [x] Document the limitations of a five-paper, LLM-as-judge gate and the process
       for adding human-reviewed calibration data.
 
 Acceptance criteria:

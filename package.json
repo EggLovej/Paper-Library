@@ -12,7 +12,7 @@
     "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:db-integration": "node --experimental-strip-types --test tests/database/*.test.mjs",
     "test:browser": "npm run build && playwright test",
-    "test:eval": "python3 -m unittest evals/test_summary_eval_core.py",
+    "test:eval": "python3 -m unittest discover -s evals -p 'test_*.py'",
     "db:types": "node scripts/generate-database-types.mjs",
     "db:types:check": "node scripts/generate-database-types.mjs --check",
     "eval:summary": ".venv/bin/python evals/run_summary_eval.py --output artifacts/summary-eval.json",
