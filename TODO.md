@@ -305,12 +305,12 @@ Relevant files:
 
 ## Final completion gate
 
-- [ ] `npm run lint`
-- [ ] `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`
-- [ ] `npm test`
-- [ ] `npm run test:browser`
-- [ ] `npm run test:eval`
-- [ ] Replay all Supabase migrations from an empty database.
-- [ ] Run all pgTAP tests.
-- [ ] `git diff --check`
-- [ ] Confirm the working tree is clean and required CI checks pass.
+- [x] `npm run lint`
+- [x] `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`
+- [x] `npm test`
+- [x] `npm run test:browser`
+- [x] `npm run test:eval`
+- [x] Replay all Supabase migrations from an empty database.
+- [x] Run all pgTAP tests.
+- [x] `git diff --check`
+- [x] Confirm the working tree is clean and required CI checks pass.
