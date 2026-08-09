@@ -2,11 +2,9 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
-export function useAdminSession({
-  onBeforeLogout,
-}: {
-  onBeforeLogout?: () => void;
-} = {}) {
+import { requestJson } from "./api-client";
+
+export function useAdminSession() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [isSessionReady, setIsSessionReady] = useState(false);
   const [adminPassword, setAdminPassword] = useState("");
@@ -18,11 +16,14 @@ export function useAdminSession({
 
     async function loadSession() {
       try {
-        const response = await fetch("/api/auth/session");
-        const result = (await response.json()) as { isAdmin?: boolean };
+        const result = await requestJson<{ isAdmin?: boolean }>(
+          "/api/auth/session",
+          undefined,
+          "The curator session could not be loaded.",
+        );
 
         if (!ignore) {
-          setIsAdmin(Boolean(response.ok && result.isAdmin));
+          setIsAdmin(Boolean(result.isAdmin));
         }
       } catch {
         if (!ignore) {
@@ -48,42 +49,54 @@ export function useAdminSession({
     setAuthMessage(null);
 
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const result = await requestJson<{ isAdmin?: boolean }>(
+        "/api/auth/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: adminPassword }),
         },
-        body: JSON.stringify({ password: adminPassword }),
-      });
-      const result = (await response.json().catch(() => ({}))) as {
-        isAdmin?: boolean;
-        error?: string;
-      };
+        "Login failed.",
+      );
 
-      if (!response.ok || !result.isAdmin) {
-        setAuthMessage(result.error ?? "Login failed.");
+      if (!result.isAdmin) {
+        setAuthMessage("Login failed.");
         return;
       }
 
       setIsAdmin(true);
       setAdminPassword("");
       setAuthMessage(null);
-    } catch {
-      setAuthMessage("Could not reach the login endpoint.");
+    } catch (error) {
+      setAuthMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not reach the login endpoint.",
+      );
     } finally {
       setIsAuthBusy(false);
     }
   }
 
-  async function handleLogout() {
+  async function handleLogout(onBeforeLogout?: () => void) {
     setIsAuthBusy(true);
     onBeforeLogout?.();
     setIsAdmin(false);
 
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } finally {
+      await requestJson(
+        "/api/auth/logout",
+        { method: "POST" },
+        "The curator session could not be closed.",
+      );
       setAuthMessage(null);
+    } catch (error) {
+      setAuthMessage(
+        error instanceof Error
+          ? error.message
+          : "The curator session could not be closed.",
+      );
+    } finally {
       setIsAuthBusy(false);
     }
   }

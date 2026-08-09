@@ -218,16 +218,16 @@ Relevant files:
 
 ### Split the large frontend orchestration modules
 
-- [ ] Decompose `PaperLibraryClient` into bounded feature controllers/hooks for
+- [x] Decompose `PaperLibraryClient` into bounded feature controllers/hooks for
       paper queries, mutations, processing controls, filters/navigation, and
       dossier state.
-- [ ] Split `ActivityView` into event normalization, audit-event presentation,
+- [x] Split `ActivityView` into event normalization, audit-event presentation,
       filtering, summary/insight panels, and reusable display components.
-- [ ] Move pure activity and selector logic into framework-independent modules
+- [x] Move pure activity and selector logic into framework-independent modules
       with focused unit tests.
-- [ ] Centralize repeated fetch/JSON/error handling without hiding endpoint
+- [x] Centralize repeated fetch/JSON/error handling without hiding endpoint
       contracts behind an overly generic abstraction.
-- [ ] Keep state ownership explicit and avoid duplicating server data across
+- [x] Keep state ownership explicit and avoid duplicating server data across
       multiple unsynchronized state containers.
 
 Acceptance criteria:

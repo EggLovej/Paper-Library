@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { requestJson } from "./api-client";
 import type { SavedProjectIdea, SubmitState } from "./types";
 
 export function useSavedProjects({
@@ -33,18 +34,19 @@ export function useSavedProjects({
             searchParams.set("cursor", cursor);
           }
 
-          const response = await fetch(
-            `/api/projects?${searchParams.toString()}`,
-          );
-          const result = (await response.json()) as {
+          const result = await requestJson<{
             projects?: SavedProjectIdea[];
             pagination?: {
               hasMore?: boolean;
               nextCursor?: string | null;
             };
-          };
+          }>(
+            `/api/projects?${searchParams.toString()}`,
+            undefined,
+            "Saved projects could not be loaded.",
+          );
 
-          if (!response.ok || ignore) {
+          if (ignore) {
             return;
           }
 
@@ -112,43 +114,39 @@ export function useSavedProjects({
     setProjectIdeaBusy(ideaText, true);
 
     try {
-      const response = await fetch("/api/projects", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      const result = await requestJson<{ project?: SavedProjectIdea }>(
+        "/api/projects",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paperId, ideaText }),
         },
-        body: JSON.stringify({ paperId, ideaText }),
-      });
-      const result = (await response.json()) as {
-        project?: SavedProjectIdea;
-        error?: string;
-      };
+        "The project idea could not be saved.",
+      );
 
-      if (!response.ok || !result.project) {
-        setSubmitState({
-          status: "error",
-          message: result.error ?? "The project idea could not be saved.",
-        });
-        return;
+      if (!result.project) {
+        throw new Error("The project response did not include the saved idea.");
       }
+      const savedProject = result.project;
 
       setSavedProjects((current) => {
-        if (current.some((project) => project.id === result.project?.id)) {
+        if (current.some((project) => project.id === savedProject.id)) {
           return current;
         }
 
-        return [result.project, ...current].filter(
-          (project): project is SavedProjectIdea => Boolean(project),
-        );
+        return [savedProject, ...current];
       });
       setSubmitState({
         status: "success",
         message: "Project idea saved.",
       });
-    } catch {
+    } catch (error) {
       setSubmitState({
         status: "error",
-        message: "Could not reach the backend. Please try again.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not reach the backend. Please try again.",
       });
     } finally {
       setProjectIdeaBusy(ideaText, false);
@@ -163,28 +161,22 @@ export function useSavedProjects({
     setProjectBusy(projectId, true);
 
     try {
-      const response = await fetch(`/api/projects/${projectId}`, {
-        method: "DELETE",
-      });
-      const result = (await response.json().catch(() => ({}))) as {
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setSubmitState({
-          status: "error",
-          message: result.error ?? "The saved project could not be deleted.",
-        });
-        return;
-      }
+      await requestJson(
+        `/api/projects/${projectId}`,
+        { method: "DELETE" },
+        "The saved project could not be deleted.",
+      );
 
       setSavedProjects((current) =>
         current.filter((project) => project.id !== projectId),
       );
-    } catch {
+    } catch (error) {
       setSubmitState({
         status: "error",
-        message: "Could not reach the backend. Please try again.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not reach the backend. Please try again.",
       });
     } finally {
       setProjectBusy(projectId, false);

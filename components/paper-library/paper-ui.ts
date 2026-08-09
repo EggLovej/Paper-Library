@@ -1,5 +1,5 @@
 import type { ComplexityMode, Paper, PaperProcessingJob } from "./types";
-export { formatModelName } from "@/lib/model-names";
+export { formatModelName } from "../../lib/model-names.ts";
 
 export const RATING_OPTIONS = [
   { value: "", label: "No verdict" },

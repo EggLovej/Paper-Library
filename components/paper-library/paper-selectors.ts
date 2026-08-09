@@ -1,6 +1,6 @@
-import { formatModelName } from "@/lib/model-names";
+import { formatModelName } from "../../lib/model-names.ts";
 
-import { isActivePaper, isInboxPaper } from "./paper-ui";
+import { isActivePaper, isInboxPaper } from "./paper-ui.ts";
 import type {
   DirectoryItem,
   DirectorySort,
