@@ -275,7 +275,7 @@ Relevant files:
       when touched.
 - [x] Confirm generated artifacts, secrets, local databases, caches, and test
       output remain ignored.
-- [ ] End with a clean working tree and a branch that can be reviewed or merged
+- [x] End with a clean working tree and a branch that can be reviewed or merged
       normally.
 
 Acceptance criteria:
