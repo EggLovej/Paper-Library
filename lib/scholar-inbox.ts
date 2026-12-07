@@ -1,5 +1,22 @@
-import { findArxivUrlInText, normalizeArxivUrl } from "./arxiv";
-import { redactSensitiveText, redactSensitiveUrl } from "./redact";
+import { findArxivUrlInText, normalizeArxivUrl } from "./arxiv.ts";
+import {
+  decodeExternalText,
+  externalStatusError,
+  fetchExternalResource,
+} from "./external-request.ts";
+import { PermanentPaperProcessingError } from "./paper-processing-errors.ts";
+import { redactSensitiveText, redactSensitiveUrl } from "./redact.ts";
+
+const SCHOLAR_INBOX_TIMEOUT_MS = 15_000;
+const SCHOLAR_INBOX_MAX_BYTES = 20 * 1024 * 1024;
+const SCHOLAR_INBOX_REQUEST_LIMITS = {
+  service: "scholar_inbox",
+  timeoutMs: SCHOLAR_INBOX_TIMEOUT_MS,
+  maxBytes: SCHOLAR_INBOX_MAX_BYTES,
+  // Callers inspect the status themselves to tell an outage from a paper
+  // that simply has no arXiv version.
+  allowHttpError: true,
+} as const;
 
 export type ScholarInboxPaperLink = {
   url: URL;
@@ -76,18 +93,22 @@ export async function fetchScholarInboxPaperPage(rawUrl: string) {
     return null;
   }
 
-  const response = await fetch(parsed.url, {
-    redirect: "follow",
-    headers: {
-      Accept:
-        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "Accept-Language": "en-US,en;q=0.9",
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 PaperLibrary/0.1",
+  const resource = await fetchExternalResource(
+    parsed.url,
+    {
+      redirect: "follow",
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 PaperLibrary/0.1",
+      },
     },
-  });
-  const rawBody = await response.text();
-  const decodedBody = htmlDecode(rawBody);
+    SCHOLAR_INBOX_REQUEST_LIMITS,
+  );
+  const { response } = resource;
+  const decodedBody = htmlDecode(decodeExternalText(resource));
 
   return {
     paperId: parsed.paperId,
@@ -131,7 +152,7 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
     return null;
   }
 
-  const loginResponse = await fetch(
+  const { response: loginResponse } = await fetchExternalResource(
     `https://api.scholar-inbox.com/api/login/${encodeURIComponent(
       parsed.shaKey,
     )}/`,
@@ -139,10 +160,14 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
       redirect: "follow",
       headers: scholarInboxHeaders(),
     },
+    SCHOLAR_INBOX_REQUEST_LIMITS,
   );
   const cookie = cookieHeaderFromResponse(loginResponse);
   const isCacheFileName =
     parsed.paperId.endsWith(".pdf") || !/^\d+$/.test(parsed.paperId);
+  const endpoint: ScholarInboxEndpoint = isCacheFileName
+    ? "paper_detail"
+    : "digest";
   const apiUrl = isCacheFileName
     ? new URL(
         `https://api.scholar-inbox.com/api/papers/${encodeURIComponent(
@@ -159,21 +184,28 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
     apiUrl.searchParams.set("paper_id", parsed.paperId);
   }
 
-  const paperResponse = await fetch(apiUrl, {
-    redirect: "follow",
-    headers: scholarInboxHeaders(cookie ? { Cookie: cookie } : {}),
-  });
-  const body = await paperResponse.text();
+  const paperResource = await fetchExternalResource(
+    apiUrl,
+    {
+      redirect: "follow",
+      headers: scholarInboxHeaders(cookie ? { Cookie: cookie } : {}),
+    },
+    SCHOLAR_INBOX_REQUEST_LIMITS,
+  );
+  const paperResponse = paperResource.response;
+  const body = decodeExternalText(paperResource);
 
   return {
     loginStatus: loginResponse.status,
     paperStatus: paperResponse.status,
-    endpoint: isCacheFileName ? "paper_detail" : "digest",
+    endpoint,
     ok: loginResponse.ok && paperResponse.ok,
     contentType: paperResponse.headers.get("content-type"),
     body: redactSensitiveText(body, [parsed.shaKey]),
   };
 }
+
+type ScholarInboxEndpoint = "paper_detail" | "digest";
 
 type JsonObject = Record<string, unknown>;
 
@@ -272,19 +304,30 @@ function findArxivUrlInPaperObject(paper: JsonObject) {
   return findArxivUrlInText(JSON.stringify(paper));
 }
 
-function findArxivUrlInApiBody(apiBody: string, paperId: string) {
-  try {
-    const parsedJson = JSON.parse(apiBody) as unknown;
-    const selectedPaper = findPaperObjectById(parsedJson, paperId);
+export function findArxivUrlInApiBody(
+  apiBody: string,
+  paperId: string,
+  endpoint: ScholarInboxEndpoint,
+) {
+  let parsedJson: unknown;
 
-    if (selectedPaper) {
-      return findArxivUrlInPaperObject(selectedPaper);
-    }
+  try {
+    parsedJson = JSON.parse(apiBody) as unknown;
   } catch {
-    // Fall through to the raw text fallback for non-JSON responses.
+    // Non-JSON responses are searched as plain text.
+    return findArxivUrlInText(apiBody);
   }
 
-  return findArxivUrlInText(apiBody);
+  const selectedPaper = findPaperObjectById(parsedJson, paperId);
+
+  if (selectedPaper) {
+    return findArxivUrlInPaperObject(selectedPaper);
+  }
+
+  // A digest lists many papers. Searching all of it for "an arXiv link" would
+  // attach some other paper's link to this one, so only a single-paper
+  // response may be searched as a whole.
+  return endpoint === "paper_detail" ? findArxivUrlInText(apiBody) : null;
 }
 
 export async function resolveScholarInboxPaperUrl(rawUrl: string) {
@@ -297,7 +340,11 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
   const apiData = await fetchScholarInboxApiDataFromUrl(rawUrl);
 
   if (apiData?.ok) {
-    const apiArxivUrl = findArxivUrlInApiBody(apiData.body, parsed.paperId);
+    const apiArxivUrl = findArxivUrlInApiBody(
+      apiData.body,
+      parsed.paperId,
+      apiData.endpoint,
+    );
 
     if (apiArxivUrl) {
       const normalized = normalizeArxivUrl(apiArxivUrl);
@@ -323,21 +370,28 @@ export async function resolveScholarInboxPaperUrl(rawUrl: string) {
   }
 
   if (!page.ok) {
-    throw new Error(
-      `Scholar Inbox page request failed (${page.status}) for ${redactSensitiveUrl(
-        rawUrl,
-      )}.`,
-    );
+    throw externalStatusError("scholar_inbox", page.status);
   }
 
   const arxivUrl = findArxivUrlInText(page.body);
 
   if (!arxivUrl) {
+    if (apiData && !apiData.ok) {
+      // Scholar Inbox itself failed (outage, expired login link). Whether a
+      // retry can help follows from the HTTP status.
+      throw externalStatusError(
+        "scholar_inbox",
+        apiData.loginStatus >= 400 ? apiData.loginStatus : apiData.paperStatus,
+      );
+    }
+
     const apiStatus = apiData
       ? ` API login status: ${apiData.loginStatus}. API paper status: ${apiData.paperStatus}.`
       : "";
 
-    throw new Error(
+    // Scholar Inbox answered, but this paper has no arXiv version (conference
+    // and journal papers). Retrying cannot change that.
+    throw new PermanentPaperProcessingError(
       `Scholar Inbox paper page could not be resolved. ${describeScholarInboxResponse(
         page.body,
       )}${apiStatus} Final URL: ${page.finalUrl}`,

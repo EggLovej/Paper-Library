@@ -1,5 +1,6 @@
 import { missingSupabaseResponse } from "@/lib/api/responses";
 import { isAdminRequest, unauthorizedResponse } from "@/lib/auth/admin";
+import { redactSensitiveUrl } from "@/lib/redact";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -188,7 +189,12 @@ export async function GET(request: Request) {
     );
   }
 
-  const ingestedMessages = ingestsResult.data ?? [];
+  // Rows written before links were stored redacted still hold the Scholar
+  // Inbox login token; it must not leave the server.
+  const ingestedMessages = (ingestsResult.data ?? []).map((message) => ({
+    ...message,
+    paper_urls: message.paper_urls?.map(redactSensitiveUrl) ?? null,
+  }));
   const jobs = jobsResult.data ?? [];
   const emailReports = reportsResult.data ?? [];
   const auditEvents = auditResult.data ?? [];

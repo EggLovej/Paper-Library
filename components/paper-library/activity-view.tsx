@@ -1015,6 +1015,10 @@ function getAuditTitle(event: ActivityAuditEvent) {
     return "Retry scheduled";
   }
 
+  if (event.action === "paper_processing_job_failed") {
+    return "Job failed for good";
+  }
+
   if (event.action === "paper_report_email_sent") {
     return "Report email sent";
   }
@@ -1113,6 +1117,7 @@ function getAuditDetail(event: ActivityAuditEvent) {
   if (
     event.action === "gmail_ingest_failed" ||
     event.action === "paper_processing_job_retry_scheduled" ||
+    event.action === "paper_processing_job_failed" ||
     event.action === "paper_report_email_failed"
   ) {
     return getMetadataString(event.metadata, "error");
@@ -1298,7 +1303,8 @@ function getAuditChips(event: ActivityAuditEvent): ActivityChip[] {
   if (
     event.action === "paper_processing_job_claimed" ||
     event.action === "paper_processing_job_completed" ||
-    event.action === "paper_processing_job_retry_scheduled"
+    event.action === "paper_processing_job_retry_scheduled" ||
+    event.action === "paper_processing_job_failed"
   ) {
     const source = getMetadataString(event.metadata, "source");
     const attempt = getMetadataNumber(event.metadata, "attempt");

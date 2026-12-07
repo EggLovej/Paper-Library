@@ -7,7 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "npm run build && node --test tests/*.test.mjs"
+    "typecheck": "next typegen && tsc --noEmit --noUnusedLocals --noUnusedParameters",
+    "test": "npm run build && npm run test:unit",
+    "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
+    "db:types": "node scripts/generate-database-types.mjs",
+    "db:types:check": "node scripts/generate-database-types.mjs --check"
   },
   "dependencies": {
     "@google/genai": "^2.7.0",
@@ -24,6 +28,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
+    "supabase": "2.111.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

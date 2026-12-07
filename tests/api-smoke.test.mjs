@@ -4,8 +4,15 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import net from "node:net";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 const READY_TIMEOUT_MS = 30_000;
+
+// Started directly rather than through `npm run start`: npm puts a shell in
+// between, and on Linux the stop signal then never reaches the server.
+const nextCliPath = fileURLToPath(
+  new URL("../node_modules/next/dist/bin/next", import.meta.url),
+);
 
 async function getFreePort() {
   const server = net.createServer();
@@ -26,7 +33,7 @@ async function waitForServer(baseUrl, child) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < READY_TIMEOUT_MS) {
-    assert.equal(child.exitCode, null, "Next dev server exited early");
+    assert.equal(child.exitCode, null, "Next production server exited early");
 
     try {
       const response = await fetch(`${baseUrl}/api/auth/session`);
@@ -41,15 +48,15 @@ async function waitForServer(baseUrl, child) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 
-  throw new Error("Timed out waiting for the Next dev server.");
+  throw new Error("Timed out waiting for the Next production server.");
 }
 
 async function startTestServer() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(
-    process.platform === "win32" ? "npm.cmd" : "npm",
-    ["run", "start", "--", "--hostname", "127.0.0.1", "--port", String(port)],
+    process.execPath,
+    [nextCliPath, "start", "--hostname", "127.0.0.1", "--port", String(port)],
     {
       cwd: process.cwd(),
       env: {
@@ -75,31 +82,46 @@ async function startTestServer() {
     output += chunk.toString();
   });
 
+  // An output pipe that stays open keeps this test file from ever exiting,
+  // so the pipes are closed here whatever became of the server.
+  function releaseOutput() {
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+
   try {
     await waitForServer(baseUrl, child);
   } catch (error) {
-    child.kill("SIGTERM");
+    child.kill("SIGKILL");
+    releaseOutput();
     throw new Error(`${error.message}\n\nServer output:\n${output}`);
   }
 
   return {
     baseUrl,
     async close() {
-      if (child.exitCode !== null) {
-        return;
-      }
-
-      child.kill("SIGTERM");
-
       try {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          return;
+        }
+
+        let timer;
+        const exited = once(child, "exit");
+        child.kill("SIGTERM");
+
         await Promise.race([
-          once(child, "exit"),
-          new Promise((resolve) => setTimeout(resolve, 5_000)),
+          exited,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, 5_000);
+          }),
         ]);
-      } finally {
-        if (child.exitCode === null) {
+        clearTimeout(timer);
+
+        if (child.exitCode === null && child.signalCode === null) {
           child.kill("SIGKILL");
         }
+      } finally {
+        releaseOutput();
       }
     },
   };
@@ -166,6 +188,15 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     /Supabase is not configured/i,
   );
 
+  const authenticatedProjects = await fetch(`${server.baseUrl}/api/projects`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(authenticatedProjects.status, 500);
+  assert.match(
+    (await authenticatedProjects.json()).error,
+    /Supabase is not configured/i,
+  );
+
   const resendReport = await fetch(
     `${server.baseUrl}/api/papers/test-paper/report-email/resend`,
     {
@@ -188,12 +219,10 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
   assert.equal(papersResponse.status, 500);
   assert.match((await papersResponse.json()).error, /Supabase is not configured/i);
 
+  // Saved project ideas are private: no anonymous read.
   const projectsResponse = await fetch(`${server.baseUrl}/api/projects`);
-  assert.equal(projectsResponse.status, 500);
-  assert.match(
-    (await projectsResponse.json()).error,
-    /Supabase is not configured/i,
-  );
+  assert.equal(projectsResponse.status, 401);
+  assert.match((await projectsResponse.json()).error, /Admin login required/i);
 
   const unauthenticatedProjectPost = await fetch(`${server.baseUrl}/api/projects`, {
     method: "POST",
