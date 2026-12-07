@@ -3,7 +3,13 @@ import {
   PAPER_RATINGS,
   type PaperRating,
 } from "@/lib/paper-ratings";
+import {
+  ExternalRequestError,
+  toExternalRequestError,
+} from "@/lib/external-request";
 import { signRatingAction } from "@/lib/rating-action-tokens";
+
+const RESEND_TIMEOUT_MS = 15_000;
 
 type PaperReportEmail = {
   paperId: string;
@@ -197,16 +203,31 @@ export async function sendPaperReportEmail(report: PaperReportEmail) {
       html: getHtml(report),
       text: getText(report),
     }),
+    signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+  }).catch((error: unknown) => {
+    throw toExternalRequestError("resend", error);
   });
 
   const result = (await response.json().catch(() => ({}))) as ResendResponse;
 
   if (!response.ok) {
-    throw new Error(
-      result.message ??
+    // Resend's own wording says what to fix (an unverified sender, a bad
+    // key); the status says whether trying again can help.
+    const retryable =
+      response.status === 408 ||
+      response.status === 429 ||
+      response.status >= 500;
+
+    throw new ExternalRequestError({
+      service: "resend",
+      code: retryable ? "UPSTREAM_SERVER_ERROR" : "UPSTREAM_CLIENT_ERROR",
+      message:
+        result.message ??
         result.name ??
         `Resend email request failed with ${response.status}.`,
-    );
+      retryable,
+      status: response.status,
+    });
   }
 
   return { status: "sent" as const, id: result.id };

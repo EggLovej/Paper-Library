@@ -161,6 +161,7 @@ export type Database = {
           attempts: number
           claim_token: string | null
           completed_at: string | null
+          completed_steps: string[]
           created_at: string
           id: string
           last_error: string | null
@@ -176,6 +177,7 @@ export type Database = {
           attempts?: number
           claim_token?: string | null
           completed_at?: string | null
+          completed_steps?: string[]
           created_at?: string
           id?: string
           last_error?: string | null
@@ -191,6 +193,7 @@ export type Database = {
           attempts?: number
           claim_token?: string | null
           completed_at?: string | null
+          completed_steps?: string[]
           created_at?: string
           id?: string
           last_error?: string | null
@@ -355,6 +358,11 @@ export type Database = {
           max_attempts: number
           paper_id: string
         }[]
+      }
+      kick_paper_worker: { Args: never; Returns: number }
+      paper_worker_has_due_work: {
+        Args: { p_stale_before?: string }
+        Returns: boolean
       }
     }
     Enums: {

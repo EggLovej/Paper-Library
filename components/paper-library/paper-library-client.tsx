@@ -5,7 +5,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 
@@ -24,7 +23,6 @@ import {
 } from "./paper-selectors";
 import { PaperTable } from "./paper-table";
 import {
-  AUTO_PROCESS_DELAY_MS,
   RATING_OPTIONS,
   getPaperTitle,
   isActivePaper,
@@ -68,7 +66,6 @@ export function PaperLibraryClient() {
     isAuthBusy,
     setAdminPassword,
   } = useAdminSession();
-  const autoProcessTimeoutRef = useRef<number | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
   const [busyPaperIds, setBusyPaperIds] = useState<Set<string>>(new Set());
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -136,79 +133,52 @@ export function PaperLibraryClient() {
     [fetchPapers],
   );
 
-  const runProcessingQueue = useCallback(
-    async (options?: { limit?: number | "all"; silent?: boolean }) => {
-      if (!isAdmin) {
+  // The server reads new papers by itself. This asks it to look at the queue
+  // right now, for papers that are waiting for a later attempt.
+  const runProcessingQueue = useCallback(async () => {
+    if (!isAdmin) {
+      setProcessState({
+        status: "error",
+        message: "Super secret passphrase required.",
+      });
+      return;
+    }
+
+    if (processState.status === "running") {
+      return;
+    }
+
+    setProcessState({
+      status: "running",
+      message: "Asking the server to summarize queued papers...",
+    });
+
+    try {
+      const response = await fetch("/api/jobs/process", { method: "POST" });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+
+      if (!response.ok) {
         setProcessState({
           status: "error",
-          message: "Super secret passphrase required.",
+          message: result.error ?? "The processing queue could not be run.",
         });
-        return;
-      }
-
-      if (processState.status === "running") {
         return;
       }
 
       setProcessState({
-        status: "running",
-        message: options?.silent
-          ? "Summarizing the queued paper..."
-          : "Summarizing queued papers...",
+        status: "success",
+        message: "Summarizing started. Papers update here as they finish.",
       });
-
-      try {
-        const limit = options?.limit ?? 1;
-        const response = await fetch(
-          `/api/jobs/process?limit=${encodeURIComponent(String(limit))}`,
-          {
-            method: "POST",
-          },
-        );
-        const result = (await response.json().catch(() => ({}))) as {
-          processed?: number;
-          error?: string;
-        };
-
-        if (!response.ok) {
-          setProcessState({
-            status: "error",
-            message: result.error ?? "The processing queue could not be run.",
-          });
-          return;
-        }
-
-        const processed = result.processed ?? 0;
-        setProcessState({
-          status: "success",
-          message:
-            processed > 0
-              ? `Processed ${processed} queued paper${
-                  processed === 1 ? "" : "s"
-                }.`
-              : "No ready papers in the queue.",
-        });
-        await loadPapers({ silent: true });
-      } catch {
-        setProcessState({
-          status: "error",
-          message: "Could not reach the job processor.",
-        });
-      }
-    },
-    [isAdmin, loadPapers, processState.status],
-  );
-
-  const scheduleProcessingQueue = useCallback(() => {
-    if (autoProcessTimeoutRef.current !== null) {
-      window.clearTimeout(autoProcessTimeoutRef.current);
+      await loadPapers({ silent: true });
+    } catch {
+      setProcessState({
+        status: "error",
+        message: "Could not reach the job processor.",
+      });
     }
-
-    autoProcessTimeoutRef.current = window.setTimeout(() => {
-      autoProcessTimeoutRef.current = null;
-      void runProcessingQueue({ limit: 1, silent: true });
-    }, AUTO_PROCESS_DELAY_MS);
-  }, [runProcessingQueue]);
+  }, [isAdmin, loadPapers, processState.status]);
 
   useEffect(() => {
     let ignore = false;
@@ -225,14 +195,6 @@ export function PaperLibraryClient() {
   }, [fetchPapers]);
 
   useEffect(() => {
-    return () => {
-      if (autoProcessTimeoutRef.current !== null) {
-        window.clearTimeout(autoProcessTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     const hasActiveProcessing = papersState.papers.some(isActivePaper);
 
     if (!hasActiveProcessing) {
@@ -241,7 +203,7 @@ export function PaperLibraryClient() {
 
     const timeout = window.setTimeout(() => {
       void loadPapers({ silent: true });
-    }, 15_000);
+    }, 10_000);
 
     return () => {
       window.clearTimeout(timeout);
@@ -340,10 +302,6 @@ export function PaperLibraryClient() {
       });
       setUrl("");
       await loadPapers();
-
-      if (result.status === "accepted") {
-        scheduleProcessingQueue();
-      }
     } catch {
       setSubmitState({
         status: "error",
@@ -935,12 +893,7 @@ export function PaperLibraryClient() {
                         <button
                           type="button"
                           disabled={processState.status === "running"}
-                          onClick={() =>
-                            void runProcessingQueue({
-                              limit: "all",
-                              silent: false,
-                            })
-                          }
+                          onClick={() => void runProcessingQueue()}
                           className="min-h-10 rounded-md border border-[var(--desk-accent)] bg-[var(--desk-surface)] px-4 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           {processState.status === "running"

@@ -1,3 +1,6 @@
+import { after } from "next/server";
+
+import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
@@ -5,7 +8,8 @@ import { isAdminRequest, requireAdminRequest } from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Adding a paper answers at once; the time is for reading it afterwards.
+export const maxDuration = 300;
 
 type PaperRequestBody = {
   url?: unknown;
@@ -121,6 +125,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const startedAtMs = Date.now();
   const unauthorized = requireAdminRequest(request);
 
   if (unauthorized) {
@@ -167,6 +172,14 @@ export async function POST(request: Request) {
         status: result.status,
       },
     });
+
+    after(() =>
+      runPaperWorker(supabase, {
+        source: "app",
+        startedAtMs,
+        maxDurationSeconds: maxDuration,
+      }),
+    );
 
     return Response.json(
       {

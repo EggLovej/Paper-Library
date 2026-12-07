@@ -65,6 +65,7 @@ async function startTestServer() {
         ADMIN_SESSION_SECRET: "test-session-secret",
         APP_BASE_URL: baseUrl,
         EMAIL_INGEST_SECRET: "test-ingest-secret",
+        CRON_SECRET: "test-cron-secret",
         EXTENSION_API_SECRET: "test-extension-secret",
         NEXT_PUBLIC_SUPABASE_URL: "",
         SUPABASE_SERVICE_ROLE_KEY: "",
@@ -323,4 +324,28 @@ test("signed email rating route records an email-link audit event", async () => 
   assert.match(routeSource, /action:\s*"paper_rating_updated"/);
   assert.match(routeSource, /resourceType:\s*"paper"/);
   assert.match(routeSource, /source:\s*"email_link"/);
+});
+
+test("the job runner answers only its secret", async (t) => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+
+  const anonymous = await fetch(`${server.baseUrl}/api/jobs/process`, {
+    method: "POST",
+  });
+  assert.equal(anonymous.status, 401);
+
+  const wrongSecret = await fetch(`${server.baseUrl}/api/jobs/process`, {
+    method: "POST",
+    headers: { Authorization: "Bearer not-the-secret" },
+  });
+  assert.equal(wrongSecret.status, 401);
+
+  // Past the gate; this test server just has no database to work with.
+  const withSecret = await fetch(`${server.baseUrl}/api/jobs/process`, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-cron-secret" },
+  });
+  assert.equal(withSecret.status, 500);
+  assert.match((await withSecret.json()).error, /Supabase is not configured/i);
 });
