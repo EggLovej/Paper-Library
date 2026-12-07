@@ -1,25 +1,12 @@
-import { processPaperProcessingJobs } from "@/lib/jobs/paper-processing-jobs";
+import { after } from "next/server";
+
+import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import { missingSupabaseResponse } from "@/lib/api/responses";
-import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { isAdminRequest, isTrustedOriginRequest } from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
-
-function isAuthorized(request: Request) {
-  const cronSecret = process.env.CRON_SECRET;
-
-  if (!cronSecret && process.env.NODE_ENV !== "production") {
-    return true;
-  }
-
-  if (cronSecret && request.headers.get("authorization") === `Bearer ${cronSecret}`) {
-    return true;
-  }
-
-  return isTrustedOriginRequest(request) && isAdminRequest(request);
-}
 
 function isBearerAuthorized(request: Request) {
   const cronSecret = process.env.CRON_SECRET;
@@ -30,24 +17,44 @@ function isBearerAuthorized(request: Request) {
   );
 }
 
-function getLimit(request: Request) {
-  const url = new URL(request.url);
-  const limitParam = url.searchParams.get("limit") ?? "1";
-
-  if (limitParam === "all") {
-    return Number.POSITIVE_INFINITY;
+function isAuthorized(request: Request) {
+  if (!process.env.CRON_SECRET && process.env.NODE_ENV !== "production") {
+    return true;
   }
 
-  const parsedLimit = Number(limitParam);
-
-  if (!Number.isInteger(parsedLimit)) {
-    return 1;
+  if (isBearerAuthorized(request)) {
+    return true;
   }
 
-  return Math.max(parsedLimit, 1);
+  return isTrustedOriginRequest(request) && isAdminRequest(request);
 }
 
+// Names the caller in the activity log: the database heartbeat, the daily
+// Vercel cron, another holder of the secret, or the signed-in owner.
+function getRunSource(request: Request) {
+  if (!isBearerAuthorized(request)) {
+    return "app";
+  }
+
+  const userAgent = request.headers.get("user-agent") ?? "";
+
+  if (userAgent.startsWith("pg_net")) {
+    return "heartbeat";
+  }
+
+  if (userAgent.startsWith("vercel-cron")) {
+    return "daily_cron";
+  }
+
+  return "queue_runner";
+}
+
+// Answers at once and works through the queue after the response has been
+// sent, so a caller with a short timeout (the database heartbeat) is never
+// kept waiting for a model call.
 export async function POST(request: Request) {
+  const startedAtMs = Date.now();
+
   if (!isAuthorized(request)) {
     return Response.json({ error: "Unauthorized." }, { status: 401 });
   }
@@ -58,39 +65,17 @@ export async function POST(request: Request) {
     return missingSupabaseResponse();
   }
 
-  let results: Awaited<ReturnType<typeof processPaperProcessingJobs>>;
-  const mode = isBearerAuthorized(request) ? "bearer" : "admin";
+  const source = getRunSource(request);
 
-  try {
-    results = await processPaperProcessingJobs(supabase, getLimit(request), {
-      source: mode === "bearer" ? "queue_runner" : "app",
-    });
-  } catch (error) {
-    return Response.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "The job runner failed unexpectedly.",
-      },
-      { status: 500 },
-    );
-  }
+  after(() =>
+    runPaperWorker(supabase, {
+      source,
+      startedAtMs,
+      maxDurationSeconds: maxDuration,
+    }),
+  );
 
-  await logAdminAuditEvent(supabase, request, {
-    action: "processing_queue_run",
-    resourceType: "paper_processing_jobs",
-    metadata: {
-      source: mode === "bearer" ? "queue_runner" : "app",
-      processed: results.length,
-      mode,
-    },
-  });
-
-  return Response.json({
-    processed: results.length,
-    results,
-  });
+  return Response.json({ status: "accepted" }, { status: 202 });
 }
 
 export async function GET(request: Request) {

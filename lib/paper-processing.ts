@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 
 import { logSystemAuditEvent } from "./auth/audit";
 import { sendPaperReportEmail } from "./email/paper-report";
+import { getErrorMessage } from "./errors";
 import {
   ExternalRequestError,
   fetchExternalResource,
@@ -9,7 +10,6 @@ import {
 } from "./external-request";
 import { formatModelName } from "./model-names";
 import {
-  classifyPaperProcessingError,
   PermanentPaperProcessingError,
   RetryablePaperProcessingError,
 } from "./paper-processing-errors";
@@ -207,7 +207,10 @@ async function summarizePaper(arxivId: string) {
   };
 }
 
-export async function processPaper(
+// Step "read": downloads the PDF, has the model summarize it and stores the
+// summary. Throws when it fails; the queue decides between another attempt and
+// giving up.
+export async function readPaper(
   supabase: SupabaseServerClient,
   paperId: string,
   arxivId: string,
@@ -221,126 +224,162 @@ export async function processPaper(
     })
     .eq("id", paperId);
 
+  const { model, summary } = await summarizePaper(arxivId);
+
+  const { error } = await supabase
+    .from("papers")
+    .update({
+      title: summary.title,
+      authors: summary.authors,
+      abstract: summary.abstract || null,
+      summary_overview: summary.overview,
+      summary_overview_easy: summary.overview_easy,
+      summary_overview_caveman: summary.overview_caveman,
+      summary_contributions: summary.main_contributions,
+      summary_contributions_easy: summary.main_contributions_easy,
+      summary_contributions_caveman: summary.main_contributions_caveman,
+      summary_prior_work_delta: summary.prior_work_delta,
+      summary_prior_work_delta_easy: summary.prior_work_delta_easy,
+      summary_prior_work_delta_caveman: summary.prior_work_delta_caveman,
+      summary_project_ideas: summary.project_ideas,
+      processing_status: "completed",
+      processing_error: null,
+      processing_model: model,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", paperId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+type ReportPaperRow = {
+  id: string;
+  arxiv_id: string;
+  title: string | null;
+  authors: string[] | null;
+  abstract: string | null;
+  summary_overview: string | null;
+  summary_contributions: string | null;
+  summary_prior_work_delta: string | null;
+  summary_project_ideas: string[] | null;
+  processing_model: string | null;
+  report_email_sent_at: string | null;
+};
+
+const REPORT_PAPER_COLUMNS =
+  "id, arxiv_id, title, authors, abstract, summary_overview, summary_contributions, summary_prior_work_delta, summary_project_ideas, processing_model, report_email_sent_at";
+
+// Step "notify": emails the report for a paper that has been read. It works
+// from the stored summary, so it can run in a later attempt than the read.
+// Throws when the email could not be sent.
+export async function sendPaperReport(
+  supabase: SupabaseServerClient,
+  paperId: string,
+) {
+  const { data: paper, error: loadError } = await supabase
+    .from("papers")
+    .select(REPORT_PAPER_COLUMNS)
+    .eq("id", paperId)
+    .maybeSingle<ReportPaperRow>();
+
+  if (loadError) {
+    throw new Error(loadError.message);
+  }
+
+  if (!paper) {
+    throw new PermanentPaperProcessingError(
+      "The report cannot be sent: the paper no longer exists.",
+    );
+  }
+
+  if (paper.report_email_sent_at) {
+    // An earlier attempt sent it and stopped before the step was recorded.
+    return;
+  }
+
+  if (
+    !paper.summary_overview ||
+    !paper.summary_contributions ||
+    !paper.summary_prior_work_delta ||
+    !paper.processing_model
+  ) {
+    throw new PermanentPaperProcessingError(
+      "The report cannot be sent: the paper has no stored summary.",
+    );
+  }
+
+  const auditMetadata = {
+    source: "queue_runner",
+    arxivId: paper.arxiv_id,
+    model: paper.processing_model,
+  };
+  let emailResult: Awaited<ReturnType<typeof sendPaperReportEmail>>;
+
   try {
-    const { model, summary } = await summarizePaper(arxivId);
-
-    const { error } = await supabase
-      .from("papers")
-      .update({
-        title: summary.title,
-        authors: summary.authors,
-        abstract: summary.abstract || null,
-        summary_overview: summary.overview,
-        summary_overview_easy: summary.overview_easy,
-        summary_overview_caveman: summary.overview_caveman,
-        summary_contributions: summary.main_contributions,
-        summary_contributions_easy: summary.main_contributions_easy,
-        summary_contributions_caveman: summary.main_contributions_caveman,
-        summary_prior_work_delta: summary.prior_work_delta,
-        summary_prior_work_delta_easy: summary.prior_work_delta_easy,
-        summary_prior_work_delta_caveman: summary.prior_work_delta_caveman,
-        summary_project_ideas: summary.project_ideas,
-        processing_status: "completed",
-        processing_error: null,
-        processing_model: model,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", paperId);
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    try {
-      const emailResult = await sendPaperReportEmail({
-        paperId,
-        arxivId,
-        pdfUrl: `https://arxiv.org/pdf/${arxivId}`,
-        title: summary.title,
-        authors: summary.authors,
-        abstract: summary.abstract,
-        overview: summary.overview,
-        contributions: summary.main_contributions,
-        priorWorkDelta: summary.prior_work_delta,
-        projectIdeas: summary.project_ideas,
-        model: formatModelName(model),
-      });
-
-      if (emailResult.status === "sent") {
-        await supabase
-          .from("papers")
-          .update({
-            report_email_sent_at: new Date().toISOString(),
-            report_email_error: null,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", paperId);
-
-        await logSystemAuditEvent(supabase, {
-          action: "paper_report_email_sent",
-          resourceType: "paper",
-          resourceId: paperId,
-          metadata: {
-            source: "queue_runner",
-            arxivId,
-            model,
-            emailId: emailResult.id ?? null,
-          },
-        });
-      } else {
-        await logSystemAuditEvent(supabase, {
-          action: "paper_report_email_skipped",
-          resourceType: "paper",
-          resourceId: paperId,
-          metadata: {
-            source: "queue_runner",
-            arxivId,
-            model,
-            reason: "email_not_configured",
-          },
-        });
-      }
-    } catch (emailError) {
-      const emailErrorMessage =
-        emailError instanceof Error
-          ? emailError.message
-          : "Unknown email error.";
-
-      await supabase
-        .from("papers")
-        .update({
-          report_email_error: emailErrorMessage,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", paperId);
-
-      await logSystemAuditEvent(supabase, {
-        action: "paper_report_email_failed",
-        resourceType: "paper",
-        resourceId: paperId,
-        metadata: {
-          source: "queue_runner",
-          arxivId,
-          model,
-          error: emailErrorMessage,
-        },
-      });
-    }
-
-    return { status: "completed" as const, summary };
-  } catch (error) {
-    // `retryable` tells the queue whether another attempt can help (outage,
-    // rate limit) or not (missing PDF, rejected request).
-    const { message, retryable } = classifyPaperProcessingError(error);
+    emailResult = await sendPaperReportEmail({
+      paperId: paper.id,
+      arxivId: paper.arxiv_id,
+      pdfUrl: `https://arxiv.org/pdf/${paper.arxiv_id}`,
+      title: paper.title,
+      authors: paper.authors ?? [],
+      abstract: paper.abstract,
+      overview: paper.summary_overview,
+      contributions: paper.summary_contributions,
+      priorWorkDelta: paper.summary_prior_work_delta,
+      projectIdeas: paper.summary_project_ideas ?? [],
+      model: formatModelName(paper.processing_model),
+    });
+  } catch (emailError) {
+    const emailErrorMessage = getErrorMessage(
+      emailError,
+      "Unknown email error.",
+    );
 
     await supabase
       .from("papers")
       .update({
-        processing_error: message,
+        report_email_error: emailErrorMessage,
         updated_at: new Date().toISOString(),
       })
       .eq("id", paperId);
 
-    return { status: "failed" as const, error: message, retryable };
+    await logSystemAuditEvent(supabase, {
+      action: "paper_report_email_failed",
+      resourceType: "paper",
+      resourceId: paperId,
+      metadata: { ...auditMetadata, error: emailErrorMessage },
+    });
+
+    throw emailError;
   }
+
+  if (emailResult.status !== "sent") {
+    await logSystemAuditEvent(supabase, {
+      action: "paper_report_email_skipped",
+      resourceType: "paper",
+      resourceId: paperId,
+      metadata: { ...auditMetadata, reason: "email_not_configured" },
+    });
+    return;
+  }
+
+  const sentAt = new Date().toISOString();
+
+  await supabase
+    .from("papers")
+    .update({
+      report_email_sent_at: sentAt,
+      report_email_error: null,
+      updated_at: sentAt,
+    })
+    .eq("id", paperId);
+
+  await logSystemAuditEvent(supabase, {
+    action: "paper_report_email_sent",
+    resourceType: "paper",
+    resourceId: paperId,
+    metadata: { ...auditMetadata, emailId: emailResult.id ?? null },
+  });
 }

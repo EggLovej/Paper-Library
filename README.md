@@ -58,9 +58,34 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - Apps Script uses `EMAIL_INGEST_SECRET`
 - signed email verdict buttons use `EMAIL_ACTION_SECRET`
 - the local Chrome extension uses `EXTENSION_API_SECRET`
-- queue processing can be triggered by admin actions, email ingest, or cron-style calls
+- `CRON_SECRET` opens `/api/jobs/process` to the scheduled callers (see Processing)
 - `APP_BASE_URL` must be the deployed URL in production so email links point to the right app
 - Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
+
+## Processing
+
+A paper is read as soon as it is added: the routes that accept papers (the app,
+the extension, the Gmail ingest) answer first and then work through the queue in
+the same invocation. A job runs its steps in order (read the paper, send the
+report) and records each finished step, so a later attempt continues where the
+earlier one stopped and never reads the same paper twice.
+
+Two schedules catch what that leaves behind, such as a retry that comes due an
+hour later or a worker that was cut off:
+
+- The database heartbeat (`supabase/migrations/*_paper_worker_heartbeat.sql`)
+  checks once a minute whether a job is due and only then calls
+  `/api/jobs/process`. It needs two entries in Supabase Vault and does nothing
+  until both exist:
+
+  ```sql
+  select vault.create_secret('https://<your-domain>/api/jobs/process', 'paper_worker_url');
+  select vault.create_secret('<the value of CRON_SECRET>', 'paper_worker_secret');
+  ```
+
+- The daily Vercel cron in `vercel.json` calls the same endpoint as a backstop.
+
+`/api/jobs/process` answers `202` at once and does the work after the response.
 
 ## Database
 
@@ -82,6 +107,8 @@ Copy `scripts/google_apps_script.gs` into Google Apps Script, set:
 
 The script logs sanitized diagnostics and labels processed threads so failed webhook calls can be retried.
 By default `MARK_READ_ON_SUCCESS` is `true`, so Gmail threads are marked read only after the webhook returns 2xx.
+
+Give the script a time-driven trigger. How often it runs is the longest a new digest waits before its papers are read; every 10 minutes is a good setting.
 
 ## Chrome Extension
 

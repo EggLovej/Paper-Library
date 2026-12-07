@@ -1,6 +1,8 @@
+import { after } from "next/server";
+
 import { extractScholarInboxPaperUrls } from "@/lib/scholar-email";
 import { getErrorMessage } from "@/lib/errors";
-import { processPaperProcessingJobs } from "@/lib/jobs/paper-processing-jobs";
+import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import {
   decideDigestIngest,
   submitDigestLinks,
@@ -19,9 +21,11 @@ import {
 } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// The answer goes out as soon as the links are recorded; the rest of the time
+// is for reading the new papers after the response has been sent.
+export const maxDuration = 300;
 
-// Leaves room inside maxDuration to record the outcome and answer.
+// Keeps the answer well inside the timeout of the Gmail script.
 const LINK_SUBMISSION_BUDGET_MS = 40_000;
 
 type ScholarEmailRequestBody = {
@@ -73,17 +77,6 @@ function parseDate(value: string | null) {
   }
 
   return parsed.toISOString();
-}
-
-function getAutoProcessLimit() {
-  const rawLimit = process.env.EMAIL_INGEST_AUTO_PROCESS_LIMIT ?? "1";
-  const parsedLimit = Number(rawLimit);
-
-  if (!Number.isInteger(parsedLimit)) {
-    return 1;
-  }
-
-  return Math.min(Math.max(parsedLimit, 0), 3);
 }
 
 async function updateMessageStatus(
@@ -243,26 +236,14 @@ export async function POST(request: Request) {
       error: decision.error,
     });
 
-    const autoProcessLimit = getAutoProcessLimit();
-    let processingResults: Awaited<
-      ReturnType<typeof processPaperProcessingJobs>
-    > = [];
-    let processingError: string | null = null;
-
-    if (autoProcessLimit > 0) {
-      try {
-        processingResults = await processPaperProcessingJobs(
-          supabase,
-          autoProcessLimit,
-          { source: "gmail_app_script" },
-        );
-      } catch (error) {
-        processingError = getErrorMessage(
-          error,
-          "The queued papers could not be summarized automatically.",
-        );
-      }
-    }
+    // New papers are read once the answer is on its way.
+    after(() =>
+      runPaperWorker(supabase, {
+        source: "gmail_app_script",
+        startedAtMs: requestStartedAtMs,
+        maxDurationSeconds: maxDuration,
+      }),
+    );
 
     const willRetry = decision.messageStatus === "failed";
 
@@ -277,9 +258,6 @@ export async function POST(request: Request) {
         paperUrlsFound: paperUrls.length,
         papersQueued: decision.papersQueued,
         linksUnresolved: decision.linksUnresolved,
-        autoProcessLimit,
-        papersProcessed: processingResults.length,
-        processingError,
         ...(decision.error ? { error: decision.error } : {}),
       },
     });
@@ -295,10 +273,6 @@ export async function POST(request: Request) {
         papersQueued: decision.papersQueued,
         linksUnresolved: decision.linksUnresolved,
         ...(decision.error ? { error: decision.error } : {}),
-        autoProcessLimit,
-        papersProcessed: processingResults.length,
-        processingResults,
-        processingError,
         results,
       },
       { status: decision.httpStatus },

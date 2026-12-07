@@ -18,7 +18,6 @@ export const COMPLEXITY_OPTIONS: Array<{
   { value: "caveman", label: "Caveman" },
 ];
 
-export const AUTO_PROCESS_DELAY_MS = 2500;
 
 export function formatDate(value?: string | null) {
   if (!value) {

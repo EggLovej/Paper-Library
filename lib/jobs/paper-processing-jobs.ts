@@ -1,28 +1,39 @@
 import { logSystemAuditEvent } from "@/lib/auth/audit";
+import { getErrorMessage } from "@/lib/errors";
 import { getPaperProcessingFailureDisposition } from "@/lib/jobs/paper-processing-policy";
-import { processPaper } from "@/lib/paper-processing";
+import { runJobSteps, runWorkerLoop } from "@/lib/jobs/worker";
+import { readPaper, sendPaperReport } from "@/lib/paper-processing";
+import { classifyPaperProcessingError } from "@/lib/paper-processing-errors";
 import type { Database } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 type ClaimedPaperProcessingJob =
   Database["public"]["Functions"]["claim_next_paper_processing_job"]["Returns"][number];
 
-type ProcessPaperProcessingJobsOptions = {
-  source?: string;
-};
-
 type PaperProcessingJobResult = {
   jobId: string;
   paperId: string;
   arxivId: string;
   status: "completed" | "retry_scheduled" | "failed" | "lease_lost";
+  // The step that failed, for the two failure outcomes.
+  step?: string;
   nextRunAfter?: string;
   error?: string;
 };
 
 // A worker that has not finished after this long is considered dead and its
-// job is handed out again. Longer than the longest allowed request.
-const STALE_LOCK_MS = 15 * 60_000;
+// job is handed out again. Longer than the longest allowed request (300 s);
+// the database heartbeat uses the same age to decide that a job needs help.
+const STALE_LOCK_MS = 7 * 60_000;
+
+// The platform ends an invocation at the route's maxDuration. The worker
+// plans against a slightly earlier moment.
+const INVOCATION_MARGIN_MS = 10_000;
+
+// The steps of a job, in order. A job records the ones it has finished, so
+// another attempt continues after the last finished step.
+const STEP_READ = "read";
+const STEP_NOTIFY = "notify";
 
 export async function enqueuePaperProcessingJob(
   supabase: SupabaseServerClient,
@@ -134,6 +145,48 @@ async function settleJob(
   return true;
 }
 
+async function loadCompletedSteps(
+  supabase: SupabaseServerClient,
+  jobId: string,
+) {
+  const { data, error } = await supabase
+    .from("paper_processing_jobs")
+    .select("completed_steps")
+    .eq("id", jobId)
+    .maybeSingle<{ completed_steps: string[] | null }>();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return data?.completed_steps ?? [];
+}
+
+// Records the finished steps on the job. Like every write of a claimed job it
+// only succeeds while this worker still holds the claim.
+async function recordCompletedSteps(
+  supabase: SupabaseServerClient,
+  job: ClaimedPaperProcessingJob,
+  completedSteps: string[],
+) {
+  const { data, error } = await supabase
+    .from("paper_processing_jobs")
+    .update({
+      completed_steps: completedSteps,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", job.job_id)
+    .eq("claim_token", job.claim_token)
+    .select("id")
+    .maybeSingle<{ id: string }>();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return Boolean(data);
+}
+
 async function processClaimedJob(
   supabase: SupabaseServerClient,
   job: ClaimedPaperProcessingJob,
@@ -158,43 +211,74 @@ async function processClaimedJob(
     metadata: auditMetadata,
   });
 
-  const result = await processPaper(supabase, job.paper_id, job.arxiv_id);
+  const completedSteps = await loadCompletedSteps(supabase, job.job_id);
+  const stepsResult = await runJobSteps({
+    completedSteps,
+    steps: [
+      {
+        name: STEP_READ,
+        run: () => readPaper(supabase, job.paper_id, job.arxiv_id),
+      },
+      {
+        name: STEP_NOTIFY,
+        run: () => sendPaperReport(supabase, job.paper_id),
+      },
+    ],
+    recordStepCompleted: (_step, allCompleted) =>
+      recordCompletedSteps(supabase, job, allCompleted),
+  });
+
   let outcome: PaperProcessingJobResult;
   let ownedJob: boolean;
 
-  if (result.status === "completed") {
+  if (stepsResult.status === "lease_lost") {
+    ownedJob = false;
+    outcome = { ...identity, status: "lease_lost" };
+  } else if (stepsResult.status === "completed") {
     ownedJob = await settleJob(supabase, job, {
       jobStatus: "completed",
       error: null,
     });
     outcome = { ...identity, status: "completed" };
   } else {
+    const { message, retryable } = classifyPaperProcessingError(
+      stepsResult.error,
+    );
     const disposition = getPaperProcessingFailureDisposition({
       attempts: job.attempts,
       maxAttempts: job.max_attempts,
-      retryable: result.retryable,
+      retryable,
     });
+    // Once the paper has been read it stays readable in the library whatever
+    // happens to the later steps, so only a failed read changes its status.
+    const readFailed = stepsResult.step === STEP_READ;
 
     if (disposition.outcome === "retry") {
       ownedJob = await settleJob(supabase, job, {
         jobStatus: "pending",
-        paperStatus: "pending",
-        error: result.error,
+        ...(readFailed ? { paperStatus: "pending" as const } : {}),
+        error: message,
         runAfter: disposition.nextRunAfter,
       });
       outcome = {
         ...identity,
         status: "retry_scheduled",
+        step: stepsResult.step,
         nextRunAfter: disposition.nextRunAfter,
-        error: result.error,
+        error: message,
       };
     } else {
       ownedJob = await settleJob(supabase, job, {
         jobStatus: "failed",
-        paperStatus: "failed",
-        error: result.error,
+        ...(readFailed ? { paperStatus: "failed" as const } : {}),
+        error: message,
       });
-      outcome = { ...identity, status: "failed", error: result.error };
+      outcome = {
+        ...identity,
+        status: "failed",
+        step: stepsResult.step,
+        error: message,
+      };
     }
 
     if (ownedJob) {
@@ -207,10 +291,11 @@ async function processClaimedJob(
         resourceId: job.job_id,
         metadata: {
           ...auditMetadata,
+          step: stepsResult.step,
           ...(disposition.outcome === "retry"
             ? { nextRunAfter: disposition.nextRunAfter }
             : { reason: disposition.reason }),
-          error: result.error,
+          error: message,
         },
       });
     }
@@ -232,30 +317,63 @@ async function processClaimedJob(
       action: "paper_processing_job_completed",
       resourceType: "paper_processing_job",
       resourceId: job.job_id,
-      metadata: auditMetadata,
+      metadata: { ...auditMetadata, steps: stepsResult.ran },
     });
   }
 
   return outcome;
 }
 
-export async function processPaperProcessingJobs(
+type PaperWorkerOptions = {
+  // Who started this run; recorded with every event it writes.
+  source: string;
+  // When the request that carries this run started, and the maxDuration of
+  // its route in seconds.
+  startedAtMs: number;
+  maxDurationSeconds: number;
+};
+
+// Works through due jobs for as long as another one still fits into the
+// invocation. Meant to run after the response has been sent (`after()` in a
+// route), so it reports failures instead of throwing them.
+export async function runPaperWorker(
   supabase: SupabaseServerClient,
-  limit = 1,
-  options: ProcessPaperProcessingJobsOptions = {},
+  { source, startedAtMs, maxDurationSeconds }: PaperWorkerOptions,
 ) {
-  const source = options.source ?? "queue_runner";
-  const results: PaperProcessingJobResult[] = [];
+  try {
+    const results = await runWorkerLoop({
+      deadlineMs:
+        startedAtMs + maxDurationSeconds * 1000 - INVOCATION_MARGIN_MS,
+      processNextJob: async () => {
+        const job = await claimNextPaperProcessingJob(supabase);
 
-  for (let index = 0; index < limit; index += 1) {
-    const job = await claimNextPaperProcessingJob(supabase);
+        return job ? processClaimedJob(supabase, job, source) : null;
+      },
+    });
 
-    if (!job) {
-      break;
+    if (results.length > 0) {
+      await logSystemAuditEvent(supabase, {
+        action: "processing_queue_run",
+        resourceType: "paper_processing_jobs",
+        metadata: {
+          source,
+          processed: results.length,
+          outcomes: results.map((result) => result.status),
+        },
+      });
     }
 
-    results.push(await processClaimedJob(supabase, job, source));
-  }
+    return results;
+  } catch (error) {
+    const message = getErrorMessage(error, "The paper worker failed.");
 
-  return results;
+    console.error("Paper worker run failed", { source, error: message });
+    await logSystemAuditEvent(supabase, {
+      action: "processing_queue_failed",
+      resourceType: "paper_processing_jobs",
+      metadata: { source, error: message },
+    });
+
+    return [];
+  }
 }

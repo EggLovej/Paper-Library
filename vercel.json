@@ -1,7 +1,7 @@
 {
   "crons": [
     {
-      "path": "/api/jobs/process?limit=10",
+      "path": "/api/jobs/process",
       "schedule": "0 6 * * *"
     }
   ]

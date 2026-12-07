@@ -1,11 +1,15 @@
+import { after } from "next/server";
+
 import { getNonEmptyString, invalidJsonResponse } from "@/lib/api/responses";
 import { logSystemAuditEvent } from "@/lib/auth/audit";
 import { isPaperRating, type PaperRating } from "@/lib/paper-ratings";
+import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+// Adding a paper answers at once; the time is for reading it afterwards.
+export const maxDuration = 300;
 
 type ExtensionPaperRequestBody = {
   url?: unknown;
@@ -110,6 +114,8 @@ export async function OPTIONS(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const startedAtMs = Date.now();
+
   if (!isAuthorized(request)) {
     return jsonResponse(request, { error: "Unauthorized." }, { status: 401 });
   }
@@ -195,6 +201,14 @@ export async function POST(request: Request) {
 
       rating = ratingResult.paper.rating;
     }
+
+    after(() =>
+      runPaperWorker(supabase, {
+        source: "chrome_extension",
+        startedAtMs,
+        maxDurationSeconds: maxDuration,
+      }),
+    );
 
     return jsonResponse(
       request,
