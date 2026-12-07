@@ -18,6 +18,11 @@ export function useSavedProjects({
   );
 
   useEffect(() => {
+    // Saved projects are only served to the signed-in owner.
+    if (!isAdmin) {
+      return;
+    }
+
     let ignore = false;
 
     void fetch("/api/projects")
@@ -37,7 +42,7 @@ export function useSavedProjects({
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [isAdmin]);
 
   function setProjectBusy(projectId: string, isBusy: boolean) {
     setBusyProjectIds((current) => {
@@ -159,7 +164,8 @@ export function useSavedProjects({
     busyProjectIdeaTexts,
     deleteProjectIdea,
     saveProjectIdea,
-    savedProjects,
+    // Nothing loaded for a previous session is shown after signing out.
+    savedProjects: isAdmin ? savedProjects : [],
     setSavedProjects,
   };
 }

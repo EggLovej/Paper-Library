@@ -166,6 +166,15 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     /Supabase is not configured/i,
   );
 
+  const authenticatedProjects = await fetch(`${server.baseUrl}/api/projects`, {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(authenticatedProjects.status, 500);
+  assert.match(
+    (await authenticatedProjects.json()).error,
+    /Supabase is not configured/i,
+  );
+
   const resendReport = await fetch(
     `${server.baseUrl}/api/papers/test-paper/report-email/resend`,
     {
@@ -188,12 +197,10 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
   assert.equal(papersResponse.status, 500);
   assert.match((await papersResponse.json()).error, /Supabase is not configured/i);
 
+  // Saved project ideas are private: no anonymous read.
   const projectsResponse = await fetch(`${server.baseUrl}/api/projects`);
-  assert.equal(projectsResponse.status, 500);
-  assert.match(
-    (await projectsResponse.json()).error,
-    /Supabase is not configured/i,
-  );
+  assert.equal(projectsResponse.status, 401);
+  assert.match((await projectsResponse.json()).error, /Admin login required/i);
 
   const unauthenticatedProjectPost = await fetch(`${server.baseUrl}/api/projects`, {
     method: "POST",

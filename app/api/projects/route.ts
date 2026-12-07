@@ -4,7 +4,11 @@ import {
   missingSupabaseResponse,
 } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
-import { requireAdminRequest } from "@/lib/auth/admin";
+import {
+  isAdminRequest,
+  requireAdminRequest,
+  unauthorizedResponse,
+} from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -56,7 +60,12 @@ const PROJECT_COLUMNS = `
   )
 `;
 
-export async function GET() {
+export async function GET(request: Request) {
+  // Saved ideas and their notes are the owner's private workspace.
+  if (!isAdminRequest(request)) {
+    return unauthorizedResponse();
+  }
+
   const supabase = createSupabaseServerClient();
 
   if (!supabase) {
