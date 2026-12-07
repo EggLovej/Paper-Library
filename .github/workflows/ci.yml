@@ -36,6 +36,7 @@ jobs:
       - name: Production build
         run: npm run build
       - name: Application tests
+        timeout-minutes: 5
         run: npm run test:unit
 
   database:
