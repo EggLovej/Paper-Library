@@ -1,5 +1,9 @@
 import { after } from "next/server";
 
+import {
+  findAnalysisModel,
+  getDefaultAnalysisModel,
+} from "@/lib/analysis/models";
 import { missingSupabaseResponse } from "@/lib/api/responses";
 import { requireAdminRequest } from "@/lib/auth/admin";
 import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
@@ -22,6 +26,28 @@ export async function POST(
   }
 
   const { id } = await context.params;
+  // The body is optional: without a model, the default one reads.
+  const body = (await request.json().catch(() => null)) as {
+    model?: unknown;
+  } | null;
+  const requested = body?.model ?? getDefaultAnalysisModel();
+  const model =
+    typeof requested === "string" ? findAnalysisModel(requested) : null;
+
+  if (!model) {
+    return Response.json(
+      { error: "That model is not on offer." },
+      { status: 400 },
+    );
+  }
+
+  if (!model.available) {
+    return Response.json(
+      { error: `${model.label} cannot be used: its API key is not set.` },
+      { status: 400 },
+    );
+  }
+
   const supabase = createSupabaseServerClient();
 
   if (!supabase) {
@@ -30,6 +56,7 @@ export async function POST(
 
   const response = await queuePaperForProcessing({
     mode: "reprocess",
+    model: model.id,
     paperId: id,
     request,
     supabase,

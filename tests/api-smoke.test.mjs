@@ -70,6 +70,12 @@ async function startTestServer() {
         NEXT_PUBLIC_SUPABASE_URL: "",
         SUPABASE_SERVICE_ROLE_KEY: "",
         SUPABASE_SECRET_KEY: "",
+        // One model with a key and one without, whatever the machine has.
+        ANALYSIS_PROVIDER: "claude",
+        ANTHROPIC_API_KEY: "",
+        CLAUDE_MODEL: "",
+        GEMINI_API_KEY: "test-gemini-key",
+        GEMINI_MODEL: "",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -197,6 +203,50 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     headers: { Cookie: cookie },
   });
   assert.deepEqual(await authenticatedSession.json(), { isAdmin: true });
+
+  // Analyzing a paper again: only the owner, and only with a model that is
+  // on offer and has its key.
+  const analyzeUrl = `${server.baseUrl}/api/papers/00000000-0000-4000-8000-000000000000/reprocess`;
+  const analyze = (headers, body) =>
+    fetch(analyzeUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: server.baseUrl,
+        ...headers,
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+
+  const analyzeAsVisitor = await analyze({}, { model: "gemini-2.5-flash" });
+  assert.equal(analyzeAsVisitor.status, 401);
+
+  const analyzeUnknownModel = await analyze({ Cookie: cookie }, { model: "gpt-4" });
+  assert.equal(analyzeUnknownModel.status, 400);
+  assert.match((await analyzeUnknownModel.json()).error, /not on offer/i);
+
+  const analyzeWithoutKey = await analyze(
+    { Cookie: cookie },
+    { model: "claude-opus-5-5" },
+  );
+  assert.equal(analyzeWithoutKey.status, 400);
+  assert.match(
+    (await analyzeWithoutKey.json()).error,
+    /Claude Opus 5\.5 cannot be used/,
+  );
+
+  // Without a model the default one is meant, which has no key here.
+  const analyzeDefault = await analyze({ Cookie: cookie });
+  assert.equal(analyzeDefault.status, 400);
+  assert.match((await analyzeDefault.json()).error, /API key is not set/);
+
+  // A usable model gets past the checks, as far as the missing database.
+  const analyzeUsable = await analyze(
+    { Cookie: cookie },
+    { model: "gemini-2.5-flash" },
+  );
+  assert.equal(analyzeUsable.status, 500);
+  assert.match((await analyzeUsable.json()).error, /Supabase is not configured/i);
 
   const authenticatedActivity = await fetch(`${server.baseUrl}/api/activity`, {
     headers: { Cookie: cookie },

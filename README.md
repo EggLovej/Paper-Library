@@ -15,10 +15,10 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Queues papers in Supabase and processes ready jobs with retry/backoff.
 - Reads each paper with Claude and writes a brief: the result, the claims with their evidence and where to check it, the method, reasons for doubt, what is new, and what to read in ten minutes.
 - Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this.
-- Still supports the earlier Gemini summaries (overview, contributions, prior-work delta, project ideas) behind a setting.
+- Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
 - Sends one Resend report email per paper with signed verdict links.
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
-- Lets the curator rate papers, save project ideas, delete/reprocess/retry papers, and resend failed report emails.
+- Lets the curator rate papers, save project ideas, delete/re-analyze/retry papers, and resend failed report emails.
 - Keeps `/api/papers` public while all write actions require the curator passphrase cookie.
 - Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, report email status, and curator actions.
 - Adds paper, project, author, and model views with search, filters, grid/list modes, and lightweight ranking.
@@ -28,7 +28,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 
 - Next.js App Router
 - Supabase Postgres
-- Claude via `@anthropic-ai/sdk` (Gemini via `@google/genai` for the earlier summaries)
+- Claude via `@anthropic-ai/sdk`, and Gemini via `@google/genai` as a second reader
 - Resend for report emails
 - Vercel for hosting
 - Google Apps Script for Gmail polling
@@ -61,7 +61,7 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - signed email verdict buttons use `EMAIL_ACTION_SECRET`
 - the local Chrome extension uses `EXTENSION_API_SECRET`
 - `CRON_SECRET` opens `/api/jobs/process` to the scheduled callers (see Processing)
-- `ANALYSIS_PROVIDER` chooses who reads the papers, and `ANTHROPIC_API_KEY` is needed when it is `claude` (see Reading)
+- `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds the Gemini models as readers; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
 - `APP_BASE_URL` must be the deployed URL in production so email links point to the right app
 - Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
 
@@ -92,8 +92,7 @@ hour later or a worker that was cut off:
 
 ## Reading
 
-With `ANALYSIS_PROVIDER=claude` a paper gets two results from two separate
-model calls:
+A paper gets two results from two separate model calls:
 
 - **The brief** says what the paper shows and how well it shows it. The model
   gets the PDF and nothing about you, so the brief is the same for every reader
@@ -116,6 +115,27 @@ is final: the queue does not try again.
 Every model call is recorded in `paper_generation_runs` with its duration and
 token counts. A read costs roughly 15 to 60 cents depending on the length of the
 paper, a relevance note about 2 cents.
+
+### More than one model
+
+Claude reads new papers. In curator mode, an open paper has **Analyze again**
+with a choice of model: Claude Opus 5.5, Gemini 2.5 Flash or Gemini 2.5 Pro. A
+model is selectable when its API key is set.
+
+- Every model gets the same instructions and writes the same brief format, so
+  two analyses of one paper can be compared.
+- A paper keeps one analysis per model (`paper_analyses`). Choosing a model
+  that has analysed the paper before replaces that model's analysis; choosing
+  another one adds an analysis and keeps the rest. **Analysis by** in the paper
+  view switches between them.
+- One analysis is the paper's primary one: the default model's when there is
+  one, otherwise the first. Search, tags, the report email and the relevance
+  note use it. The relevance note is always written by Claude.
+- Analyzing again sends no report email. If it fails, the paper keeps what it
+  had and shows the error.
+- Papers from before briefs existed show their old summary as **Earlier
+  summary** until the model that wrote it (Gemini 2.5 Flash) has analysed them
+  again.
 
 ### Papers read before briefs existed
 

@@ -23,9 +23,9 @@ import { createClient } from "@supabase/supabase-js";
 import {
   buildReadBatchParams,
   estimateCostUsd,
-  getClaudeModel,
   readResultFromBatchMessage,
 } from "../lib/analysis/claude.ts";
+import { getClaudeModel } from "../lib/analysis/models.ts";
 import { rankKnownTags } from "../lib/analysis/related.ts";
 import { recordAnalysisRun } from "../lib/analysis/runs.ts";
 import { fetchArxivMetadata } from "../lib/arxiv-metadata.ts";
@@ -300,21 +300,18 @@ async function submit() {
   console.log("Run `collect` once the batches have ended, usually within the hour.");
 }
 
-async function storeBrief(supabase, paper, result) {
-  const { error } = await supabase
-    .from("papers")
-    .update({
-      brief: result.output,
-      brief_prompt_version: result.run.promptVersion,
-      tags: result.output.tags,
-      relevance: null,
-      relevance_label: null,
-      relevance_score: null,
-      relevance_profile_version: null,
-      processing_model: result.run.model,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paper.paperId);
+// Stores the brief as the paper's primary analysis, the same way the app does
+// (see store_paper_analysis). That also clears a relevance note judged on
+// anything earlier.
+async function storeBrief(supabase, paper, result, model) {
+  const { error } = await supabase.rpc("store_paper_analysis", {
+    p_paper_id: paper.paperId,
+    p_model: model,
+    p_brief: result.output,
+    p_prompt_version: result.run.promptVersion,
+    p_tags: result.output.tags,
+    p_prefer_primary: true,
+  });
 
   if (error) {
     throw new Error(error.message);
@@ -442,7 +439,7 @@ async function collect() {
         continue;
       }
 
-      await storeBrief(supabase, paper, result);
+      await storeBrief(supabase, paper, result, batch.model ?? getClaudeModel());
       await recordAnalysisRun(supabase, paper, "read", {
         status: "completed",
         run: result.run,

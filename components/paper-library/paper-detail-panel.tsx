@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 
+import { analysisReplaces, listAnalysisViews } from "@/lib/analysis/views";
+
 import {
   COMPLEXITY_OPTIONS,
   formatDate,
@@ -11,11 +13,17 @@ import {
   getDetailRetryLabel,
   getPaperTitle,
   getRatingClasses,
+  isActivePaper,
 } from "./paper-ui";
 import { PaperBrief } from "./paper-brief";
 import { RatingPicker } from "./rating-picker";
 import { StatusPill } from "./status-pill";
-import type { ComplexityMode, Paper, SavedProjectIdea } from "./types";
+import type {
+  AnalysisModelOption,
+  ComplexityMode,
+  Paper,
+  SavedProjectIdea,
+} from "./types";
 
 type DossierTab =
   | "brief"
@@ -34,7 +42,10 @@ type PaperDetailPanelProps = {
   onRatingChange: (rating: string) => void;
   onDelete: () => void;
   onRetry: () => void;
-  onReprocess: () => void;
+  // Has the given model analyse the paper again; without one, the default.
+  onAnalyze: (model?: string) => void;
+  // The models the owner can choose from. Empty for visitors.
+  analysisModels: AnalysisModelOption[];
   onSaveProjectIdea: (ideaText: string) => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -45,7 +56,7 @@ type PaperDetailPanelProps = {
   titleByArxivId: Map<string, string>;
 };
 
-// A paper that has a brief shows it in place of the older three summaries.
+// A brief has one tab; the summaries from before briefs existed have four.
 const BRIEF_TABS: Array<{ value: DossierTab; label: string }> = [
   { value: "brief", label: "Brief" },
   { value: "abstract", label: "Abstract" },
@@ -69,7 +80,8 @@ export function PaperDetailPanel({
   onRatingChange,
   onDelete,
   onRetry,
-  onReprocess,
+  onAnalyze,
+  analysisModels,
   onSaveProjectIdea,
   onPrevious,
   onNext,
@@ -82,12 +94,39 @@ export function PaperDetailPanel({
   const title = getPaperTitle(paper);
   const source =
     paper.source === "scholar_inbox" ? "Scholar Inbox" : "Manual entry";
-  const tabs = paper.brief ? BRIEF_TABS : SUMMARY_TABS;
+  // What there is to read: one brief per model that analysed the paper and,
+  // for older papers, the earlier summary.
+  const views = useMemo(() => listAnalysisViews(paper), [paper]);
+  const [selectedViewKey, setSelectedViewKey] = useState<string | null>(null);
+  // An analysis that was just asked for is selected before it exists, so it
+  // is shown as soon as it arrives. Until then the first one is.
+  const activeView =
+    views.find((view) => view.key === selectedViewKey) ?? views[0] ?? null;
+  const tabs = activeView?.kind === "summary" ? SUMMARY_TABS : BRIEF_TABS;
   const [selectedTab, setActiveTab] = useState<DossierTab>(tabs[0].value);
-  // The brief can arrive while the panel is open, which changes the tabs.
+  // Switching between a brief and the earlier summary changes the tabs.
   const activeTab = tabs.some((tab) => tab.value === selectedTab)
     ? selectedTab
     : tabs[0].value;
+  const isBeingRead = isActivePaper(paper);
+  const canAnalyze =
+    isAdmin &&
+    (paper.processing_status === "completed" ||
+      paper.processing_status === "failed" ||
+      paper.processing_status === "refused");
+  const usableModels = analysisModels.filter((model) => model.available);
+  const [chosenModelId, setChosenModelId] = useState<string | null>(null);
+  const analysisModelId =
+    chosenModelId ??
+    (usableModels.find((model) => model.isDefault) ?? usableModels[0])?.id ??
+    null;
+  const analysisModel =
+    analysisModels.find((model) => model.id === analysisModelId) ?? null;
+  // A failed attempt at another analysis leaves what was there in place.
+  const failedAnalysisNote =
+    isAdmin && paper.processing_status === "completed" && paper.processing_error
+      ? paper.processing_error
+      : null;
   const [complexityMode, setComplexityMode] =
     useState<ComplexityMode>("normal");
 
@@ -145,9 +184,16 @@ export function PaperDetailPanel({
                 <span className="rounded-full bg-[var(--desk-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--desk-muted)] ring-1 ring-inset ring-[var(--desk-border)]">
                   {paper.arxiv_id}
                 </span>
-                {paper.processing_status === "completed" ? (
+                {views.length === 1 ? (
                   <span className="rounded-full bg-[var(--desk-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--desk-muted)] ring-1 ring-inset ring-[var(--desk-border)]">
-                    {formatModelName(paper.processing_model)}
+                    {views[0].label}
+                  </span>
+                ) : null}
+                {isBeingRead && paper.latest_job?.kind === "analyze" ? (
+                  <span className="rounded-full bg-[var(--desk-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--desk-muted)] ring-1 ring-inset ring-[var(--desk-border)]">
+                    {paper.latest_job.model
+                      ? `${formatModelName(paper.latest_job.model)} is analyzing`
+                      : "Being analyzed again"}
                   </span>
                 ) : null}
               </div>
@@ -161,7 +207,9 @@ export function PaperDetailPanel({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            {/* On a medium-wide screen the actions take two rows, so the
+                title keeps its room. */}
+            <div className="flex flex-wrap items-center gap-2 lg:max-w-lg lg:justify-end xl:max-w-none">
               {isAdmin ? (
                 <RatingPicker
                   value={paper.rating}
@@ -188,15 +236,56 @@ export function PaperDetailPanel({
                   Try again
                 </button>
               ) : null}
-              {isAdmin && paper.processing_status === "completed" ? (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={onReprocess}
-                  className="min-h-10 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface-2)] px-4 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface)] disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Re-read
-                </button>
+              {canAnalyze ? (
+                <div className="flex items-stretch">
+                  {analysisModels.length > 0 ? (
+                    <select
+                      value={analysisModelId ?? ""}
+                      disabled={isBusy || usableModels.length === 0}
+                      aria-label="Model for the new analysis"
+                      onChange={(event) => setChosenModelId(event.target.value)}
+                      className="min-h-10 rounded-l-md border border-r-0 border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 pr-8 text-sm font-medium text-[var(--desk-ink)] outline-none transition focus:border-teal-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {analysisModels.map((model) => (
+                        <option
+                          key={model.id}
+                          value={model.id}
+                          disabled={!model.available}
+                        >
+                          {model.label}
+                          {model.available
+                            ? analysisReplaces(paper, model.id)
+                              ? " (replace)"
+                              : " (add)"
+                            : " (no API key)"}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={
+                      isBusy ||
+                      (analysisModels.length > 0 && usableModels.length === 0)
+                    }
+                    title={
+                      analysisModel
+                        ? analysisReplaces(paper, analysisModel.id)
+                          ? `Replaces what ${analysisModel.label} wrote about this paper.`
+                          : `Adds an analysis by ${analysisModel.label} and keeps the others.`
+                        : undefined
+                    }
+                    onClick={() => {
+                      setSelectedViewKey(analysisModelId);
+                      onAnalyze(analysisModelId ?? undefined);
+                    }}
+                    className={`min-h-10 border border-[var(--desk-border)] bg-[var(--desk-surface-2)] px-4 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                      analysisModels.length > 0 ? "rounded-r-md" : "rounded-md"
+                    }`}
+                  >
+                    Analyze again
+                  </button>
+                </div>
               ) : null}
               {isAdmin ? (
                 <button
@@ -239,44 +328,104 @@ export function PaperDetailPanel({
               ))}
             </nav>
 
-            <div
-              className={
-                paper.brief
-                  ? "hidden"
-                  : "flex flex-col gap-2 sm:flex-row sm:items-center"
-              }
-            >
-              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
-                Explanation lens
-              </span>
-              <div className="inline-flex w-fit rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1">
-                {COMPLEXITY_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setComplexityMode(option.value)}
-                    className={`min-h-8 rounded-md px-3 text-sm font-medium transition ${
-                      complexityMode === option.value
-                        ? "bg-[var(--desk-surface)] text-[var(--desk-ink)] shadow-sm"
-                        : "text-[var(--desk-muted)] hover:bg-[var(--desk-surface)]/70"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              {views.length > 1 ? (
+                <div
+                  role="group"
+                  aria-label="Analysis by"
+                  className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                >
+                  <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
+                    Analysis by
+                  </span>
+                  <div className="inline-flex w-fit flex-wrap rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1">
+                    {views.map((view) => (
+                      <button
+                        key={view.key}
+                        type="button"
+                        aria-pressed={activeView?.key === view.key}
+                        title={
+                          view.kind === "summary"
+                            ? `Written by ${formatModelName(view.model)} before briefs existed.`
+                            : undefined
+                        }
+                        onClick={() => setSelectedViewKey(view.key)}
+                        className={`min-h-8 rounded-md px-3 text-sm font-medium transition ${
+                          activeView?.key === view.key
+                            ? "bg-[var(--desk-surface)] text-[var(--desk-ink)] shadow-sm"
+                            : "text-[var(--desk-muted)] hover:bg-[var(--desk-surface)]/70"
+                        }`}
+                      >
+                        {view.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {activeView?.kind === "summary" ? (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
+                    Explanation lens
+                  </span>
+                  <div className="inline-flex w-fit rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1">
+                    {COMPLEXITY_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setComplexityMode(option.value)}
+                        className={`min-h-8 rounded-md px-3 text-sm font-medium transition ${
+                          complexityMode === option.value
+                            ? "bg-[var(--desk-surface)] text-[var(--desk-ink)] shadow-sm"
+                            : "text-[var(--desk-muted)] hover:bg-[var(--desk-surface)]/70"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
           <div className="mx-auto max-w-4xl">
-            {activeTab === "brief" && paper.brief ? (
-              <PaperBrief
-                brief={paper.brief}
-                relevance={isAdmin ? paper.relevance : null}
-                titleByArxivId={titleByArxivId}
-              />
+            {failedAnalysisNote ? (
+              <p
+                role="status"
+                className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+              >
+                <span className="font-semibold">
+                  {paper.latest_job?.model
+                    ? `The analysis by ${formatModelName(paper.latest_job.model)} failed. `
+                    : "The last analysis failed. "}
+                </span>
+                {failedAnalysisNote} What was here before is unchanged.
+              </p>
+            ) : null}
+            {activeTab === "brief" ? (
+              activeView?.kind === "brief" ? (
+                <PaperBrief
+                  // The owner's relevance note is about the paper, so it
+                  // stays in place whichever model's brief is shown.
+                  brief={activeView.brief}
+                  relevance={isAdmin ? paper.relevance : null}
+                  titleByArxivId={titleByArxivId}
+                />
+              ) : (
+                <ReadingSection
+                  title="Brief"
+                  value={
+                    paper.processing_status === "failed" ||
+                    paper.processing_status === "refused"
+                      ? (paper.processing_error ??
+                        "This paper could not be read.")
+                      : null
+                  }
+                />
+              )
             ) : null}
             {activeTab === "digest" ? (
               <ReadingSection title="Digest" value={tabContent.digest} />
@@ -303,7 +452,11 @@ export function PaperDetailPanel({
               <ReadingSection title="Abstract" value={paper.abstract} />
             ) : null}
             {activeTab === "details" ? (
-              <DossierDetails paper={paper} source={source} />
+              <DossierDetails
+                paper={paper}
+                source={source}
+                analyzedBy={views.map((view) => view.label)}
+              />
             ) : null}
           </div>
         </div>
@@ -416,7 +569,15 @@ function ProjectIdeas({
   );
 }
 
-function DossierDetails({ paper, source }: { paper: Paper; source: string }) {
+function DossierDetails({
+  paper,
+  source,
+  analyzedBy,
+}: {
+  paper: Paper;
+  source: string;
+  analyzedBy: string[];
+}) {
   const details = [
     { label: "Added", value: formatDate(paper.created_at) },
     { label: "Source", value: source },
@@ -424,11 +585,9 @@ function DossierDetails({ paper, source }: { paper: Paper; source: string }) {
     { label: "Job Status", value: formatLabel(paper.latest_job?.status) },
     { label: "Tries", value: getDetailRetryLabel(paper) },
     {
-      label: "Model",
+      label: "Analyzed by",
       value:
-        paper.processing_status === "completed"
-          ? formatModelName(paper.processing_model)
-          : "Pending completion",
+        analyzedBy.length > 0 ? analyzedBy.join(", ") : "Pending completion",
     },
   ];
 

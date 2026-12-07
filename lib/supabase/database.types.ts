@@ -123,6 +123,51 @@ export type Database = {
         }
         Relationships: []
       }
+      paper_analyses: {
+        Row: {
+          brief: Json
+          created_at: string
+          id: string
+          model: string
+          paper_id: string
+          prompt_version: string
+          updated_at: string
+        }
+        Insert: {
+          brief: Json
+          created_at?: string
+          id?: string
+          model: string
+          paper_id: string
+          prompt_version: string
+          updated_at?: string
+        }
+        Update: {
+          brief?: Json
+          created_at?: string
+          id?: string
+          model?: string
+          paper_id?: string
+          prompt_version?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "paper_analyses_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "paper_analyses_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers_public"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       paper_generation_runs: {
         Row: {
           arxiv_id: string
@@ -211,6 +256,7 @@ export type Database = {
           last_error: string | null
           locked_at: string | null
           max_attempts: number
+          model: string | null
           paper_id: string
           run_after: string
           status: string
@@ -228,6 +274,7 @@ export type Database = {
           last_error?: string | null
           locked_at?: string | null
           max_attempts?: number
+          model?: string | null
           paper_id: string
           run_after?: string
           status?: string
@@ -245,6 +292,7 @@ export type Database = {
           last_error?: string | null
           locked_at?: string | null
           max_attempts?: number
+          model?: string | null
           paper_id?: string
           run_after?: string
           status?: string
@@ -517,6 +565,17 @@ export type Database = {
       kick_paper_worker: { Args: never; Returns: number }
       paper_worker_has_due_work: {
         Args: { p_stale_before?: string }
+        Returns: boolean
+      }
+      store_paper_analysis: {
+        Args: {
+          p_brief: Json
+          p_model: string
+          p_paper_id: string
+          p_prefer_primary: boolean
+          p_prompt_version: string
+          p_tags: string[]
+        }
         Returns: boolean
       }
     }

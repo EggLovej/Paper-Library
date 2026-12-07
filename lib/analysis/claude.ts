@@ -8,6 +8,7 @@ import {
   runExternalOperation,
 } from "../external-request.ts";
 import { PermanentPaperProcessingError } from "../paper-processing-errors.ts";
+import { getClaudeModel, isClaudeConfigured } from "./models.ts";
 import {
   READ_PROMPT_VERSION,
   READ_SYSTEM_PROMPT,
@@ -25,8 +26,6 @@ import {
   type Brief,
   type Relevance,
 } from "./schema.ts";
-
-const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
 
 // A job has to fit into one 300 s invocation together with the PDF download
 // and the steps that follow the read, so the read gets less than the plain
@@ -75,14 +74,6 @@ type CallOptions = {
   model?: string;
   timeoutMs?: number;
 };
-
-export function getClaudeModel() {
-  return process.env.CLAUDE_MODEL ?? DEFAULT_CLAUDE_MODEL;
-}
-
-export function isClaudeConfigured() {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
-}
 
 export function estimateCostUsd(model: string, usage: AnalysisUsage) {
   const prices = PRICES_PER_MILLION_TOKENS[model];

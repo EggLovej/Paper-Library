@@ -24,6 +24,7 @@ import {
 import { PaperTable } from "./paper-table";
 import {
   RATING_OPTIONS,
+  formatModelName,
   getPaperTitle,
   isActivePaper,
   isInboxPaper,
@@ -35,6 +36,7 @@ import { useActivity } from "./use-activity";
 import { useAdminSession } from "./use-admin-session";
 import { useSavedProjects } from "./use-saved-projects";
 import type {
+  AnalysisModelOption,
   DirectoryLayout,
   DirectorySort,
   Paper,
@@ -44,6 +46,8 @@ import type {
   SubmitState,
   ViewMode,
 } from "./types";
+
+const NO_MODELS: AnalysisModelOption[] = [];
 
 export function PaperLibraryClient() {
   const [url, setUrl] = useState("");
@@ -95,6 +99,7 @@ export function PaperLibraryClient() {
       const response = await fetch("/api/papers");
       const result = (await response.json()) as {
         papers?: Paper[];
+        models?: AnalysisModelOption[];
         error?: string;
       };
 
@@ -109,6 +114,8 @@ export function PaperLibraryClient() {
       return {
         status: "ready",
         papers: result.papers ?? [],
+        // Only the signed-in owner is sent the models.
+        models: result.models,
       };
     } catch {
       return {
@@ -125,6 +132,7 @@ export function PaperLibraryClient() {
         setPapersState((current) => ({
           status: "loading",
           papers: current.papers,
+          models: current.models,
         }));
       }
 
@@ -192,7 +200,9 @@ export function PaperLibraryClient() {
     return () => {
       ignore = true;
     };
-  }, [fetchPapers]);
+    // The owner is sent more than a visitor, so unlocking or locking curator
+    // mode loads the papers again.
+  }, [fetchPapers, isAdmin]);
 
   useEffect(() => {
     const hasActiveProcessing = papersState.papers.some(isActivePaper);
@@ -469,7 +479,8 @@ export function PaperLibraryClient() {
     }
   }
 
-  async function reprocessPaper(paperId: string) {
+  // Has a model analyse the paper again; without one, the default model.
+  async function reprocessPaper(paperId: string, model?: string) {
     if (!isAdmin) {
       return;
     }
@@ -479,6 +490,12 @@ export function PaperLibraryClient() {
     try {
       const response = await fetch(`/api/papers/${paperId}/reprocess`, {
         method: "POST",
+        ...(model
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ model }),
+            }
+          : {}),
       });
       const result = (await response.json()) as {
         paper?: Paper;
@@ -504,7 +521,9 @@ export function PaperLibraryClient() {
 
       setSubmitState({
         status: "success",
-        message: "The paper was queued for reprocessing.",
+        message: model
+          ? `${formatModelName(model)} is analyzing the paper. The result appears here when it is done.`
+          : "The paper is being analyzed again. The result appears here when it is done.",
       });
     } catch {
       setSubmitState({
@@ -1024,7 +1043,10 @@ export function PaperLibraryClient() {
                 void deletePaper(selectedPaper.id, getPaperTitle(selectedPaper))
               }
               onRetry={() => void retryPaper(selectedPaper.id)}
-              onReprocess={() => void reprocessPaper(selectedPaper.id)}
+              analysisModels={papersState.models ?? NO_MODELS}
+              onAnalyze={(model) =>
+                void reprocessPaper(selectedPaper.id, model)
+              }
               onSaveProjectIdea={(ideaText) =>
                 void saveProjectIdea(selectedPaper.id, ideaText)
               }
