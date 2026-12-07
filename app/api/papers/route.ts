@@ -2,6 +2,7 @@ import { after } from "next/server";
 
 import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
+import { listAnalysisModels } from "@/lib/analysis/models";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { isAdminRequest, requireAdminRequest } from "@/lib/auth/admin";
@@ -30,6 +31,13 @@ type PaperProcessingJobRow = {
   completed_at: string | null;
   last_error: string | null;
   created_at: string;
+  updated_at: string;
+};
+
+type PaperAnalysisRow = {
+  paper_id: string;
+  model: string;
+  brief: unknown;
   updated_at: string;
 };
 
@@ -71,7 +79,7 @@ const ADMIN_PAPER_COLUMNS = [
 ].join(", ");
 
 const PUBLIC_JOB_COLUMNS =
-  "id, paper_id, status, attempts, run_after, locked_at, completed_at, created_at, updated_at";
+  "id, paper_id, kind, model, status, attempts, run_after, locked_at, completed_at, created_at, updated_at";
 
 const ADMIN_JOB_COLUMNS = `${PUBLIC_JOB_COLUMNS}, last_error`;
 
@@ -135,11 +143,44 @@ export async function GET(request: Request) {
     }
   }
 
+  // A paper carries its primary analysis itself. The ones other models wrote
+  // come along so the reader can switch between them. Like every brief they
+  // are written without knowledge of the owner, so visitors may see them.
+  const { data: analyses, error: analysesError } = await supabase
+    .from("paper_analyses")
+    .select("paper_id, model, brief, updated_at")
+    .order("model")
+    .returns<PaperAnalysisRow[]>();
+
+  if (analysesError) {
+    return Response.json(
+      {
+        error: "The papers could not be loaded.",
+        details: analysesError.message,
+      },
+      { status: 500 },
+    );
+  }
+
+  const analysesByPaperId = new Map<string, PaperAnalysisRow[]>();
+
+  for (const analysis of analyses ?? []) {
+    const ofPaper = analysesByPaperId.get(analysis.paper_id) ?? [];
+
+    ofPaper.push(analysis);
+    analysesByPaperId.set(analysis.paper_id, ofPaper);
+  }
+
   return Response.json({
     papers: papers.map((paper) => ({
       ...paper,
+      other_analyses: (analysesByPaperId.get(paper.id) ?? [])
+        .filter((analysis) => analysis.model !== paper.processing_model)
+        .map(({ model, brief, updated_at }) => ({ model, brief, updated_at })),
       latest_job: latestJobByPaperId.get(paper.id) ?? null,
     })),
+    // The models the owner can have a paper analysed with.
+    ...(isAdmin ? { models: listAnalysisModels() } : {}),
   });
 }
 

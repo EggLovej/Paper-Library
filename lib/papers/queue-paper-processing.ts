@@ -1,7 +1,10 @@
+import { getDefaultAnalysisModel } from "@/lib/analysis/models";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { enqueuePaperProcessingJob } from "@/lib/jobs/paper-processing-jobs";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
+// 'retry' takes a paper whose first read failed through the whole process
+// again. 'reprocess' has a chosen model read a known paper again.
 type QueueMode = "retry" | "reprocess";
 
 type QueueablePaperRow = {
@@ -24,7 +27,7 @@ type PaperProcessingJobRow = {
 };
 
 const LATEST_JOB_COLUMNS =
-  "id, paper_id, status, attempts, run_after, locked_at, completed_at, last_error, created_at, updated_at";
+  "id, paper_id, kind, model, status, attempts, run_after, locked_at, completed_at, last_error, created_at, updated_at";
 
 function validateQueueMode(mode: QueueMode, paper: QueueablePaperRow) {
   if (mode === "retry" && paper.processing_status !== "failed") {
@@ -44,11 +47,15 @@ function validateQueueMode(mode: QueueMode, paper: QueueablePaperRow) {
 
 export async function queuePaperForProcessing({
   mode,
+  model = null,
   paperId,
   request,
   supabase,
 }: {
   mode: QueueMode;
+  // For 'reprocess': the model that should read the paper. Without one, the
+  // default model reads.
+  model?: string | null;
   paperId: string;
   request: Request;
   supabase: SupabaseServerClient;
@@ -76,10 +83,19 @@ export async function queuePaperForProcessing({
     return Response.json({ error: invalidQueueReason }, { status: 400 });
   }
 
-  let job: { id: string; status: string };
+  const readingModel =
+    mode === "reprocess" ? (model ?? getDefaultAnalysisModel()) : null;
+  const kind = mode === "reprocess" ? "analyze" : "process";
+  let job: Awaited<ReturnType<typeof enqueuePaperProcessingJob>>;
 
   try {
-    job = await enqueuePaperProcessingJob(supabase, paper.id, paper.arxiv_id);
+    job = await enqueuePaperProcessingJob(
+      supabase,
+      paper.id,
+      paper.arxiv_id,
+      kind,
+      readingModel,
+    );
   } catch (enqueueError) {
     return Response.json(
       {
@@ -93,15 +109,24 @@ export async function queuePaperForProcessing({
     );
   }
 
+  // Another job of the paper is running right now and will not do what was
+  // asked for. Marking the paper as waiting would leave it waiting for good.
+  if (job.kind !== kind) {
+    return Response.json(
+      {
+        error:
+          "This paper is being worked on right now. Try again in a minute.",
+      },
+      { status: 409 },
+    );
+  }
+
   const { data: updatedPaper, error: updateError } = await supabase
     .from("papers")
     .update({
+      // What the paper already has stays in place until the new read is in.
       processing_status: "pending",
       processing_error: null,
-      processing_model: null,
-      ...(mode === "reprocess"
-        ? { report_email_sent_at: null, report_email_error: null }
-        : {}),
       updated_at: new Date().toISOString(),
     })
     .eq("id", paper.id)
@@ -128,7 +153,12 @@ export async function queuePaperForProcessing({
     action: mode === "retry" ? "paper_retry_queued" : "paper_reprocess_queued",
     resourceType: "paper",
     resourceId: paper.id,
-    metadata: { source: "app", jobId: job.id, arxivId: paper.arxiv_id },
+    metadata: {
+      source: "app",
+      jobId: job.id,
+      arxivId: paper.arxiv_id,
+      ...(readingModel ? { model: readingModel } : {}),
+    },
   });
 
   return Response.json(

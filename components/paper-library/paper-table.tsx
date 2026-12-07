@@ -164,13 +164,14 @@ export function PaperTable({
                 <button
                   type="button"
                   disabled={isBusy}
+                  title="Analyze again with the default model. Open the paper to choose another one."
                   onClick={(event) => {
                     event.stopPropagation();
                     onReprocess(paper.id);
                   }}
                   className="min-h-9 rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Re-read
+                  Analyze again
                 </button>
               ) : null}
             </div>

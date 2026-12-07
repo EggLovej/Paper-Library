@@ -19,6 +19,22 @@ export type PaperRelevance = {
   related: Array<{ arxiv_id: string; note: string }>;
 };
 
+// A model the owner can have a paper analysed with.
+export type AnalysisModelOption = {
+  id: string;
+  label: string;
+  // Whether the key for this model's provider is set on the server.
+  available: boolean;
+  isDefault: boolean;
+};
+
+// A brief by a model other than the one behind the paper's primary analysis.
+export type PaperAnalysis = {
+  model: string;
+  brief: Brief;
+  updated_at?: string | null;
+};
+
 export type Paper = {
   id: string;
   arxiv_id: string;
@@ -27,6 +43,7 @@ export type Paper = {
   authors?: string[] | null;
   abstract?: string | null;
   brief?: Brief | null;
+  other_analyses?: PaperAnalysis[] | null;
   tags?: string[] | null;
   // Only sent to the signed-in owner.
   relevance?: PaperRelevance | null;
@@ -156,6 +173,9 @@ export type SavedProjectIdea = {
 export type PaperProcessingJob = {
   id: string;
   paper_id: string;
+  kind?: string | null;
+  // The model the job reads with; empty means the default one.
+  model?: string | null;
   status: string;
   attempts: number;
   run_after?: string | null;
@@ -166,10 +186,13 @@ export type PaperProcessingJob = {
   updated_at?: string | null;
 };
 
+// The models come with the papers, and only for the signed-in owner.
+type PapersData = { papers: Paper[]; models?: AnalysisModelOption[] };
+
 export type PapersState =
-  | { status: "loading"; papers: Paper[]; message?: string }
-  | { status: "ready"; papers: Paper[]; message?: string }
-  | { status: "error"; papers: Paper[]; message: string };
+  | ({ status: "loading"; message?: string } & PapersData)
+  | ({ status: "ready"; message?: string } & PapersData)
+  | ({ status: "error"; message: string } & PapersData);
 
 export type ComplexityMode = "normal" | "easy" | "caveman";
 export type DirectoryItem = {

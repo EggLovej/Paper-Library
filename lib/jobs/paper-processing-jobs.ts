@@ -44,28 +44,82 @@ const STEP_READ = "read";
 const STEP_SCORE = "score";
 const STEP_NOTIFY = "notify";
 
-// 'process' takes a paper from the PDF to the report. 'rescore' only judges
-// an already read paper again, after the interest profile has changed.
-export type PaperJobKind = "process" | "rescore";
+// 'process' takes a new paper from the PDF to the report. 'analyze' reads a
+// known paper again with a chosen model and sends no report. 'rescore' only
+// judges an already read paper again, after the interest profile has changed.
+export type PaperJobKind = "process" | "rescore" | "analyze";
 
+const JOB_KINDS: readonly PaperJobKind[] = ["process", "rescore", "analyze"];
+
+// The owner asked for an 'analyze' job and is waiting for it, so it gets one
+// more try after two minutes and then reports back, instead of the hours a
+// new paper is given.
+const ANALYZE_MAX_ATTEMPTS = 2;
+
+type QueuedJob = { id: string; status: string; kind: string };
+
+// Queues a job for the paper and returns it. A paper has at most one job
+// under way, so when there is one already it is returned instead: callers
+// that need a particular kind have to look at the kind they got.
 export async function enqueuePaperProcessingJob(
   supabase: SupabaseServerClient,
   paperId: string,
   arxivId: string,
   kind: PaperJobKind = "process",
-) {
+  // The model that should read the paper; without one, the default at the
+  // time the job runs.
+  model: string | null = null,
+): Promise<QueuedJob> {
   const { data: existingJob, error: existingJobError } = await supabase
     .from("paper_processing_jobs")
-    .select("id, status")
+    .select("id, status, kind")
     .eq("paper_id", paperId)
     .in("status", ["pending", "processing"])
-    .maybeSingle<{ id: string; status: string }>();
+    .maybeSingle<QueuedJob>();
 
   if (existingJobError) {
     throw new Error(existingJobError.message);
   }
 
+  const jobSettings = {
+    kind,
+    model,
+    ...(kind === "analyze" ? { max_attempts: ANALYZE_MAX_ATTEMPTS } : {}),
+  };
+
   if (existingJob) {
+    // A waiting job that would only judge the paper again becomes the read
+    // that was asked for: reading ends with judging anyway.
+    if (
+      kind !== "rescore" &&
+      existingJob.kind === "rescore" &&
+      existingJob.status === "pending"
+    ) {
+      const now = new Date().toISOString();
+      const { data: upgradedJob, error: upgradeError } = await supabase
+        .from("paper_processing_jobs")
+        .update({
+          ...jobSettings,
+          attempts: 0,
+          completed_steps: [],
+          run_after: now,
+          last_error: null,
+          updated_at: now,
+        })
+        .eq("id", existingJob.id)
+        .eq("status", "pending")
+        .select("id, status, kind")
+        .maybeSingle<QueuedJob>();
+
+      if (upgradeError) {
+        throw new Error(upgradeError.message);
+      }
+
+      if (upgradedJob) {
+        return upgradedJob;
+      }
+    }
+
     return existingJob;
   }
 
@@ -75,10 +129,10 @@ export async function enqueuePaperProcessingJob(
       paper_id: paperId,
       arxiv_id: arxivId,
       status: "pending",
-      kind,
+      ...jobSettings,
     })
-    .select("id, status")
-    .single<{ id: string; status: string }>();
+    .select("id, status, kind")
+    .single<QueuedJob>();
 
   if (error) {
     throw new Error(error.message);
@@ -104,7 +158,7 @@ async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
 
 type JobSettlement = {
   jobStatus: "completed" | "pending" | "failed";
-  paperStatus?: "pending" | "failed" | "refused";
+  paperStatus?: "pending" | "failed" | "refused" | "completed";
   error: string | null;
   runAfter?: string;
 };
@@ -166,7 +220,7 @@ async function loadJobProgress(
 ) {
   const { data, error } = await supabase
     .from("paper_processing_jobs")
-    .select("completed_steps, kind")
+    .select("completed_steps, kind, model")
     .eq("id", jobId)
     .maybeSingle();
 
@@ -176,8 +230,24 @@ async function loadJobProgress(
 
   return {
     completedSteps: data?.completed_steps ?? [],
-    kind: (data?.kind === "rescore" ? "rescore" : "process") as PaperJobKind,
+    kind: JOB_KINDS.find((kind) => kind === data?.kind) ?? "process",
+    model: data?.model ?? null,
   };
+}
+
+// Whether the paper already has something to show: a brief, or a summary from
+// before briefs existed.
+async function paperHasContent(
+  supabase: SupabaseServerClient,
+  paperId: string,
+) {
+  const { data } = await supabase
+    .from("papers")
+    .select("brief, summary_overview")
+    .eq("id", paperId)
+    .maybeSingle();
+
+  return Boolean(data?.brief || data?.summary_overview);
 }
 
 // Records the finished steps on the job. Like every write of a claimed job it
@@ -229,27 +299,32 @@ async function processClaimedJob(
     metadata: auditMetadata,
   });
 
-  const { completedSteps, kind } = await loadJobProgress(supabase, job.job_id);
+  const { completedSteps, kind, model } = await loadJobProgress(
+    supabase,
+    job.job_id,
+  );
+  const readStep = {
+    name: STEP_READ,
+    run: async () => {
+      await readPaper(supabase, job.paper_id, job.arxiv_id, model);
+    },
+  };
   const scoreStep = {
     name: STEP_SCORE,
     run: () => scorePaper(supabase, job.paper_id),
+  };
+  const notifyStep = {
+    name: STEP_NOTIFY,
+    run: () => sendPaperReport(supabase, job.paper_id),
   };
   const stepsResult = await runJobSteps({
     completedSteps,
     steps:
       kind === "rescore"
         ? [scoreStep]
-        : [
-            {
-              name: STEP_READ,
-              run: () => readPaper(supabase, job.paper_id, job.arxiv_id),
-            },
-            scoreStep,
-            {
-              name: STEP_NOTIFY,
-              run: () => sendPaperReport(supabase, job.paper_id),
-            },
-          ],
+        : kind === "analyze"
+          ? [readStep, scoreStep]
+          : [readStep, scoreStep, notifyStep],
     recordStepCompleted: (_step, allCompleted) =>
       recordCompletedSteps(supabase, job, allCompleted),
   });
@@ -294,12 +369,18 @@ async function processClaimedJob(
         error: message,
       };
     } else {
+      // A paper that was read before keeps what it has when another read of
+      // it fails for good. It is shown as read again, with the error noted.
+      const keepsContent =
+        readFailed && (await paperHasContent(supabase, job.paper_id));
+
       ownedJob = await settleJob(supabase, job, {
         jobStatus: "failed",
         ...(readFailed
           ? {
-              paperStatus:
-                stepsResult.error instanceof PaperRefusedError
+              paperStatus: keepsContent
+                ? ("completed" as const)
+                : stepsResult.error instanceof PaperRefusedError
                   ? ("refused" as const)
                   : ("failed" as const),
             }
@@ -350,7 +431,12 @@ async function processClaimedJob(
       action: "paper_processing_job_completed",
       resourceType: "paper_processing_job",
       resourceId: job.job_id,
-      metadata: { ...auditMetadata, kind, steps: stepsResult.ran },
+      metadata: {
+        ...auditMetadata,
+        kind,
+        ...(model ? { model } : {}),
+        steps: stepsResult.ran,
+      },
     });
   }
 

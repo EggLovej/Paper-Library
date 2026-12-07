@@ -1,10 +1,11 @@
-import { GoogleGenAI } from "@google/genai";
-
+import { readPaperWithClaude, scorePaperWithClaude } from "./analysis/claude";
+import { readPaperWithGemini } from "./analysis/gemini";
 import {
   getClaudeModel,
-  readPaperWithClaude,
-  scorePaperWithClaude,
-} from "./analysis/claude";
+  getDefaultAnalysisModel,
+  getProviderOfModel,
+  isClaudeConfigured,
+} from "./analysis/models";
 import { loadInterestProfile } from "./analysis/profile";
 import {
   READ_PROMPT_VERSION,
@@ -28,193 +29,12 @@ import {
   sendPaperReportEmail,
 } from "./email/paper-report";
 import { getErrorMessage } from "./errors";
-import {
-  ExternalRequestError,
-  invalidExternalResponseError,
-} from "./external-request";
+import { formatModelName } from "./model-names";
 import {
   PaperRefusedError,
   PermanentPaperProcessingError,
 } from "./paper-processing-errors";
 import type { SupabaseServerClient } from "./supabase/server";
-
-type PaperSummary = {
-  title: string | null;
-  authors: string[];
-  abstract: string | null;
-  overview: string;
-  overview_easy: string;
-  overview_caveman: string;
-  main_contributions: string;
-  main_contributions_easy: string;
-  main_contributions_caveman: string;
-  prior_work_delta: string;
-  prior_work_delta_easy: string;
-  prior_work_delta_caveman: string;
-  project_ideas: string[];
-};
-
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const GEMINI_TIMEOUT_MS = 180_000;
-
-// Which model reads new papers. Gemini writes the older three-paragraph
-// summary; Claude writes a brief and judges it against the interest profile.
-export function getAnalysisProvider() {
-  return process.env.ANALYSIS_PROVIDER === "claude" ? "claude" : "gemini";
-}
-
-export function getGeminiApiKey() {
-  return (
-    process.env.GEMINI_API_KEY ??
-    process.env.GOOGLE_API_KEY ??
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY ??
-    null
-  );
-}
-
-export function getGeminiModel() {
-  return process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
-}
-
-function parseJsonResponse(text?: string) {
-  if (!text) {
-    throw invalidExternalResponseError(
-      "gemini",
-      "Gemini returned an empty response.",
-    );
-  }
-
-  const cleanedText = text
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/i, "")
-    .trim();
-
-  try {
-    return JSON.parse(cleanedText) as PaperSummary;
-  } catch {
-    throw invalidExternalResponseError(
-      "gemini",
-      "Gemini returned malformed summary data.",
-    );
-  }
-}
-
-// The SDK reports a dropped connection as a bare "fetch failed" and a missed
-// deadline as an abort. Errors that carry an HTTP status already explain
-// themselves and are passed through.
-function describeGeminiFailure(error: unknown) {
-  if (typeof (error as { status?: unknown } | null)?.status === "number") {
-    return error;
-  }
-
-  const timedOut =
-    error instanceof Error &&
-    (error.name === "TimeoutError" || error.name === "AbortError");
-
-  return new ExternalRequestError({
-    service: "gemini",
-    code: timedOut ? "UPSTREAM_TIMEOUT" : "UPSTREAM_NETWORK_ERROR",
-    message: timedOut
-      ? "Gemini request timed out."
-      : "Gemini could not be reached.",
-    retryable: true,
-  });
-}
-
-async function summarizePaper(arxivId: string) {
-  const apiKey = getGeminiApiKey();
-
-  if (!apiKey) {
-    // Retrying cannot supply a missing key.
-    throw new PermanentPaperProcessingError(
-      "Gemini is not configured. Add GEMINI_API_KEY to .env.local.",
-    );
-  }
-
-  const pdfBytes = await downloadArxivPdf(arxivId);
-  const pdfBuffer = Buffer.from(pdfBytes);
-  const ai = new GoogleGenAI({ apiKey });
-  const model = getGeminiModel();
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: [
-      {
-        inlineData: {
-          data: pdfBuffer.toString("base64"),
-          mimeType: "application/pdf",
-        },
-      },
-      {
-        text:
-          "Read this research paper and return only JSON with these fields: " +
-          "title, authors, abstract, overview, overview_easy, overview_caveman, " +
-          "main_contributions, main_contributions_easy, main_contributions_caveman, " +
-          "prior_work_delta, prior_work_delta_easy, prior_work_delta_caveman, project_ideas. " +
-          "Keep normal fields concise but specific. Easy fields should use simpler language for a smart non-specialist. " +
-          "Caveman fields should be extremely plain and blunt, using short sentences and no jargon. " +
-          "Return 1-2 project ideas as an array. If a string field is unavailable, use an empty string.",
-      },
-    ],
-    config: {
-      // Without a deadline a stalled request would hold the job until the
-      // whole function is killed.
-      abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
-      httpOptions: { timeout: GEMINI_TIMEOUT_MS },
-      responseMimeType: "application/json",
-      responseJsonSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          title: { type: "string" },
-          authors: {
-            type: "array",
-            items: { type: "string" },
-          },
-          abstract: { type: "string" },
-          overview: { type: "string" },
-          overview_easy: { type: "string" },
-          overview_caveman: { type: "string" },
-          main_contributions: { type: "string" },
-          main_contributions_easy: { type: "string" },
-          main_contributions_caveman: { type: "string" },
-          prior_work_delta: { type: "string" },
-          prior_work_delta_easy: { type: "string" },
-          prior_work_delta_caveman: { type: "string" },
-          project_ideas: {
-            type: "array",
-            items: { type: "string" },
-            maxItems: 2,
-          },
-        },
-        required: [
-          "title",
-          "authors",
-          "abstract",
-          "overview",
-          "overview_easy",
-          "overview_caveman",
-          "main_contributions",
-          "main_contributions_easy",
-          "main_contributions_caveman",
-          "prior_work_delta",
-          "prior_work_delta_easy",
-          "prior_work_delta_caveman",
-          "project_ideas",
-        ],
-      },
-    },
-  }).catch((error: unknown) => {
-    throw describeGeminiFailure(error);
-  });
-
-  return {
-    model,
-    summary: parseJsonResponse(response.text),
-  };
-}
 
 type PaperIdentity = {
   paperId: string;
@@ -331,74 +151,45 @@ function parseBrief(value: unknown): Brief | null {
   return parsed.success ? parsed.data : null;
 }
 
-async function readPaperIntoSummary(
-  supabase: SupabaseServerClient,
-  { paperId, arxivId }: PaperIdentity,
-) {
-  const { model, summary } = await summarizePaper(arxivId);
-  const { data: known } = await supabase
-    .from("papers")
-    .select("title")
-    .eq("id", paperId)
-    .maybeSingle();
-
-  const { error } = await supabase
-    .from("papers")
-    .update({
-      // arXiv's own title and authors win over the model's transcription.
-      ...(known?.title
-        ? {}
-        : {
-            title: summary.title,
-            authors: summary.authors,
-            abstract: summary.abstract || null,
-          }),
-      summary_overview: summary.overview,
-      summary_overview_easy: summary.overview_easy,
-      summary_overview_caveman: summary.overview_caveman,
-      summary_contributions: summary.main_contributions,
-      summary_contributions_easy: summary.main_contributions_easy,
-      summary_contributions_caveman: summary.main_contributions_caveman,
-      summary_prior_work_delta: summary.prior_work_delta,
-      summary_prior_work_delta_easy: summary.prior_work_delta_easy,
-      summary_prior_work_delta_caveman: summary.prior_work_delta_caveman,
-      summary_project_ideas: summary.project_ideas,
-      processing_status: "completed",
-      processing_error: null,
-      processing_model: model,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paperId);
-
-  if (error) {
-    throw new Error(error.message);
-  }
-}
-
+// Has one model read the paper and stores its brief. Returns whether the
+// brief became the paper's primary analysis (see store_paper_analysis).
 async function readPaperIntoBrief(
   supabase: SupabaseServerClient,
   identity: PaperIdentity,
+  model: string,
 ) {
   const { paperId, arxivId } = identity;
+  const provider = getProviderOfModel(model);
+
+  if (!provider) {
+    throw new PermanentPaperProcessingError(
+      `No reader is set up for the model ${model}.`,
+    );
+  }
+
   const metadata = await loadPaperMetadata(supabase, identity);
   const pdf = await downloadArxivPdf(arxivId);
   const knownTags = await loadKnownTags(supabase);
+  const input = {
+    pdf,
+    arxivId,
+    title: metadata.title,
+    authors: metadata.authors,
+    knownTags,
+  };
   const startedAt = Date.now();
   let result: Awaited<ReturnType<typeof readPaperWithClaude>>;
 
   try {
-    result = await readPaperWithClaude({
-      pdf,
-      arxivId,
-      title: metadata.title,
-      authors: metadata.authors,
-      knownTags,
-    });
+    result =
+      provider === "claude"
+        ? await readPaperWithClaude(input, { model })
+        : await readPaperWithGemini(input, { model });
   } catch (error) {
     await recordAnalysisRun(supabase, identity, "read", {
       status: "failed",
       error: getErrorMessage(error, "Unknown error."),
-      model: getClaudeModel(),
+      model,
       promptVersion: READ_PROMPT_VERSION,
       promptText: READ_SYSTEM_PROMPT,
       latencyMs: Date.now() - startedAt,
@@ -408,7 +199,7 @@ async function readPaperIntoBrief(
   }
 
   if (result.status === "refused") {
-    const message = `Claude declined to read this paper${result.category ? ` (${result.category})` : ""}.`;
+    const message = `${formatModelName(model)} declined to read this paper${result.category ? ` (${result.category})` : ""}.`;
 
     await recordAnalysisRun(supabase, identity, "read", {
       status: "refused",
@@ -425,36 +216,35 @@ async function readPaperIntoBrief(
     output: result.output,
   });
 
-  const { error } = await supabase
-    .from("papers")
-    .update({
-      brief: result.output,
-      brief_prompt_version: result.run.promptVersion,
-      tags: result.output.tags,
-      // The relevance was judged on an earlier brief, if at all.
-      relevance: null,
-      relevance_label: null,
-      relevance_score: null,
-      relevance_profile_version: null,
-      processing_status: "completed",
-      processing_error: null,
-      processing_model: result.run.model,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paperId);
+  // Stored under the model that was asked for. The answer may name a dated
+  // version of it, which would count as a different model the next time.
+  const { data: becamePrimary, error } = await supabase.rpc(
+    "store_paper_analysis",
+    {
+      p_paper_id: paperId,
+      p_model: model,
+      p_brief: result.output,
+      p_prompt_version: result.run.promptVersion,
+      p_tags: result.output.tags,
+      p_prefer_primary: model === getDefaultAnalysisModel(),
+    },
+  );
 
   if (error) {
     throw new Error(error.message);
   }
+
+  return Boolean(becamePrimary);
 }
 
 // Step "read": downloads the PDF, has the model read it and stores the
-// result. Throws when it fails; the queue decides between another attempt and
-// giving up.
+// result. Without a named model the default one reads. Throws when it fails;
+// the queue decides between another attempt and giving up.
 export async function readPaper(
   supabase: SupabaseServerClient,
   paperId: string,
   arxivId: string,
+  model: string | null = null,
 ) {
   await supabase
     .from("papers")
@@ -465,11 +255,11 @@ export async function readPaper(
     })
     .eq("id", paperId);
 
-  if (getAnalysisProvider() === "claude") {
-    await readPaperIntoBrief(supabase, { paperId, arxivId });
-  } else {
-    await readPaperIntoSummary(supabase, { paperId, arxivId });
-  }
+  return readPaperIntoBrief(
+    supabase,
+    { paperId, arxivId },
+    model ?? getDefaultAnalysisModel(),
+  );
 }
 
 function getTldr(brief: unknown) {
@@ -502,21 +292,25 @@ async function loadLibrary(
   }));
 }
 
-// Step "score": judges a paper that has a brief against the owner's interest
+// Step "score": judges a paper's primary brief against the owner's interest
 // profile and stores the result. It works from the stored brief, so it never
-// reads a PDF and can run again whenever the profile changes. Papers without
-// a brief, and a library without a profile, are left as they are.
+// reads a PDF and can run again whenever the profile changes. Claude does the
+// judging whichever model wrote the brief. Papers without a brief, a library
+// without a profile, and a paper whose relevance is already up to date are
+// left as they are.
 export async function scorePaper(
   supabase: SupabaseServerClient,
   paperId: string,
 ) {
-  if (getAnalysisProvider() !== "claude") {
+  if (!isClaudeConfigured()) {
     return;
   }
 
   const { data: paper, error: loadError } = await supabase
     .from("papers")
-    .select("id, arxiv_id, title, authors, brief")
+    .select(
+      "id, arxiv_id, title, authors, brief, relevance_label, relevance_profile_version",
+    )
     .eq("id", paperId)
     .maybeSingle();
 
@@ -533,6 +327,15 @@ export async function scorePaper(
   const profile = await loadInterestProfile(supabase);
 
   if (!profile) {
+    return;
+  }
+
+  // A new primary brief clears the relevance, and a changed profile raises
+  // the version, so a match here means there is nothing new to judge.
+  if (
+    paper.relevance_label &&
+    paper.relevance_profile_version === profile.version
+  ) {
     return;
   }
 
