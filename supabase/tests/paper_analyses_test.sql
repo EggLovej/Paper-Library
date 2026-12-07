@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 
-select plan(24);
+select plan(26);
 
 select ok(
   (select relrowsecurity from pg_class where oid = 'public.paper_analyses'::regclass),
@@ -140,6 +140,26 @@ select is(
   (select kind || ' / ' || model from public.paper_processing_jobs where id = '80000000-0000-0000-0000-000000000001'),
   'analyze / gemini-2.5-flash',
   'a job can ask for another analysis by a chosen model'
+);
+
+-- A brief written straight onto a paper, as before analyses were kept per
+-- model, is not lost when another model takes over as primary.
+insert into public.papers (id, arxiv_id, url, processing_status, processing_model, brief, brief_prompt_version)
+values ('70000000-0000-0000-0000-000000000003', '2612.20003', 'https://arxiv.org/pdf/2612.20003',
+        'completed', 'gemini-2.5-flash', '{"tldr": "Written directly."}'::jsonb, 'read-v1');
+select is(
+  public.store_paper_analysis(
+    '70000000-0000-0000-0000-000000000003', 'claude-opus-5-5',
+    '{"tldr": "Claude takes over."}'::jsonb, 'read-v1', null, true
+  ),
+  true,
+  'the default model takes over a paper whose brief was written directly'
+);
+select is(
+  (select string_agg(model || ': ' || (brief ->> 'tldr'), ' | ' order by model)
+   from public.paper_analyses where paper_id = '70000000-0000-0000-0000-000000000003'),
+  'claude-opus-5-5: Claude takes over. | gemini-2.5-flash: Written directly.',
+  'the directly written brief is kept as its model''s analysis'
 );
 
 -- Two jobs whose worker died on the last attempt: one for the paper above,

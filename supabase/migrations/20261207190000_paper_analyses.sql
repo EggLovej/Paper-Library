@@ -93,6 +93,16 @@ begin
       using errcode = 'no_data_found';
   end if;
 
+  -- A brief that was written straight onto the paper, without passing through
+  -- here, is kept as its model's analysis before anything can replace it.
+  insert into public.paper_analyses (paper_id, model, brief, prompt_version)
+  select id, processing_model, brief, coalesce(brief_prompt_version, 'unknown')
+  from public.papers
+  where id = p_paper_id
+    and brief is not null
+    and processing_model is not null
+  on conflict (paper_id, model) do nothing;
+
   insert into public.paper_analyses (paper_id, model, brief, prompt_version)
   values (p_paper_id, p_model, p_brief, p_prompt_version)
   on conflict (paper_id, model) do update
