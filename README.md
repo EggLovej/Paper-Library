@@ -64,7 +64,7 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 
 ## Database
 
-Run `supabase/schema.sql` in your Supabase project. It defines:
+The schema lives in `supabase/migrations/` (see `supabase/README.md` for the workflow). It defines:
 
 - `papers`
 - `paper_processing_jobs`
@@ -101,11 +101,13 @@ toolbar popup fallback for Chrome PDF viewer pages.
 
 ```bash
 npm run lint
-npm run build
+npm run typecheck
 npm test
 ```
 
-The tests are HTTP smoke tests against the real Next API routes. They intentionally run without Supabase credentials to verify auth boundaries and configuration failures.
+`npm test` builds the app, then runs the unit tests and the HTTP smoke tests in `tests/`. The smoke tests call the real Next API routes without Supabase credentials on purpose, to verify auth boundaries and configuration failures.
+
+The database checks (migration replay, pgTAP tests, generated types) need Docker and are described in `supabase/README.md`. CI runs all of the above on every pull request.
 
 ## Why It Exists
 

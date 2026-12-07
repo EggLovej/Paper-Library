@@ -1,0 +1,490 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
+
+export type Database = {
+  public: {
+    Tables: {
+      admin_audit_events: {
+        Row: {
+          action: string
+          created_at: string
+          id: string
+          ip_address: string | null
+          metadata: Json
+          resource_id: string | null
+          resource_type: string | null
+          user_agent: string | null
+        }
+        Insert: {
+          action: string
+          created_at?: string
+          id?: string
+          ip_address?: string | null
+          metadata?: Json
+          resource_id?: string | null
+          resource_type?: string | null
+          user_agent?: string | null
+        }
+        Update: {
+          action?: string
+          created_at?: string
+          id?: string
+          ip_address?: string | null
+          metadata?: Json
+          resource_id?: string | null
+          resource_type?: string | null
+          user_agent?: string | null
+        }
+        Relationships: []
+      }
+      admin_login_attempts: {
+        Row: {
+          created_at: string
+          id: string
+          identifier: string
+          success: boolean
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          identifier: string
+          success?: boolean
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          identifier?: string
+          success?: boolean
+        }
+        Relationships: []
+      }
+      gmail_ingested_messages: {
+        Row: {
+          created_at: string
+          error: string | null
+          gmail_message_id: string
+          id: string
+          paper_urls: string[]
+          received_at: string | null
+          sender: string | null
+          status: string
+          subject: string | null
+          thread_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          error?: string | null
+          gmail_message_id: string
+          id?: string
+          paper_urls?: string[]
+          received_at?: string | null
+          sender?: string | null
+          status?: string
+          subject?: string | null
+          thread_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          error?: string | null
+          gmail_message_id?: string
+          id?: string
+          paper_urls?: string[]
+          received_at?: string | null
+          sender?: string | null
+          status?: string
+          subject?: string | null
+          thread_id?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      paper_generation_runs: {
+        Row: {
+          arxiv_id: string
+          created_at: string
+          error: string | null
+          id: string
+          latency_ms: number | null
+          model: string
+          output: Json | null
+          paper_id: string
+          prompt_text: string
+          prompt_version: string
+          status: string
+        }
+        Insert: {
+          arxiv_id: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          latency_ms?: number | null
+          model: string
+          output?: Json | null
+          paper_id: string
+          prompt_text: string
+          prompt_version: string
+          status: string
+        }
+        Update: {
+          arxiv_id?: string
+          created_at?: string
+          error?: string | null
+          id?: string
+          latency_ms?: number | null
+          model?: string
+          output?: Json | null
+          paper_id?: string
+          prompt_text?: string
+          prompt_version?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "paper_generation_runs_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      paper_processing_jobs: {
+        Row: {
+          arxiv_id: string
+          attempts: number
+          claim_token: string | null
+          completed_at: string | null
+          created_at: string
+          id: string
+          last_error: string | null
+          locked_at: string | null
+          max_attempts: number
+          paper_id: string
+          run_after: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          arxiv_id: string
+          attempts?: number
+          claim_token?: string | null
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          locked_at?: string | null
+          max_attempts?: number
+          paper_id: string
+          run_after?: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          arxiv_id?: string
+          attempts?: number
+          claim_token?: string | null
+          completed_at?: string | null
+          created_at?: string
+          id?: string
+          last_error?: string | null
+          locked_at?: string | null
+          max_attempts?: number
+          paper_id?: string
+          run_after?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "paper_processing_jobs_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      papers: {
+        Row: {
+          abstract: string | null
+          arxiv_id: string
+          authors: string[] | null
+          created_at: string
+          id: string
+          processing_error: string | null
+          processing_model: string | null
+          processing_status: string
+          rating: string | null
+          report_email_error: string | null
+          report_email_sent_at: string | null
+          source: string | null
+          source_message_id: string | null
+          source_paper_id: string | null
+          summary_contributions: string | null
+          summary_contributions_caveman: string | null
+          summary_contributions_easy: string | null
+          summary_overview: string | null
+          summary_overview_caveman: string | null
+          summary_overview_easy: string | null
+          summary_prior_work_delta: string | null
+          summary_prior_work_delta_caveman: string | null
+          summary_prior_work_delta_easy: string | null
+          summary_project_ideas: string[] | null
+          title: string | null
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          abstract?: string | null
+          arxiv_id: string
+          authors?: string[] | null
+          created_at?: string
+          id?: string
+          processing_error?: string | null
+          processing_model?: string | null
+          processing_status?: string
+          rating?: string | null
+          report_email_error?: string | null
+          report_email_sent_at?: string | null
+          source?: string | null
+          source_message_id?: string | null
+          source_paper_id?: string | null
+          summary_contributions?: string | null
+          summary_contributions_caveman?: string | null
+          summary_contributions_easy?: string | null
+          summary_overview?: string | null
+          summary_overview_caveman?: string | null
+          summary_overview_easy?: string | null
+          summary_prior_work_delta?: string | null
+          summary_prior_work_delta_caveman?: string | null
+          summary_prior_work_delta_easy?: string | null
+          summary_project_ideas?: string[] | null
+          title?: string | null
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          abstract?: string | null
+          arxiv_id?: string
+          authors?: string[] | null
+          created_at?: string
+          id?: string
+          processing_error?: string | null
+          processing_model?: string | null
+          processing_status?: string
+          rating?: string | null
+          report_email_error?: string | null
+          report_email_sent_at?: string | null
+          source?: string | null
+          source_message_id?: string | null
+          source_paper_id?: string | null
+          summary_contributions?: string | null
+          summary_contributions_caveman?: string | null
+          summary_contributions_easy?: string | null
+          summary_overview?: string | null
+          summary_overview_caveman?: string | null
+          summary_overview_easy?: string | null
+          summary_prior_work_delta?: string | null
+          summary_prior_work_delta_caveman?: string | null
+          summary_prior_work_delta_easy?: string | null
+          summary_project_ideas?: string[] | null
+          title?: string | null
+          updated_at?: string
+          url?: string
+        }
+        Relationships: []
+      }
+      saved_project_ideas: {
+        Row: {
+          created_at: string
+          id: string
+          idea_text: string
+          notes: string | null
+          paper_id: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          idea_text: string
+          notes?: string | null
+          paper_id: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          idea_text?: string
+          notes?: string | null
+          paper_id?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "saved_project_ideas_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      claim_next_paper_processing_job: {
+        Args: { p_stale_before: string }
+        Returns: {
+          arxiv_id: string
+          attempts: number
+          claim_token: string
+          job_id: string
+          locked_at: string
+          max_attempts: number
+          paper_id: string
+        }[]
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
+}
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
+export const Constants = {
+  public: {
+    Enums: {},
+  },
+} as const
