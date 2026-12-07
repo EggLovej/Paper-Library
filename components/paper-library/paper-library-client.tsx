@@ -586,6 +586,17 @@ export function PaperLibraryClient() {
     });
   }
 
+  const titleByArxivId = useMemo(
+    () =>
+      new Map(
+        papersState.papers.map((paper) => [
+          paper.arxiv_id,
+          getPaperTitle(paper),
+        ]),
+      ),
+    [papersState.papers],
+  );
+
   const authorItems = useMemo(() => {
     return buildAuthorItems(papersState.papers);
   }, [papersState.papers]);
@@ -1002,6 +1013,7 @@ export function PaperLibraryClient() {
               isBusy={busyPaperIds.has(selectedPaper.id)}
               hasPrevious={hasPreviousPaper}
               hasNext={hasNextPaper}
+              titleByArxivId={titleByArxivId}
               onClose={() => setSelectedPaperId(null)}
               onPrevious={selectPreviousPaper}
               onNext={selectNextPaper}

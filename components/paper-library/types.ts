@@ -1,3 +1,5 @@
+import type { Brief } from "@/lib/analysis/schema";
+
 export type SubmitState =
   | { status: "idle" }
   | { status: "submitting" }
@@ -10,6 +12,13 @@ export type ProcessState =
   | { status: "success"; message: string }
   | { status: "error"; message: string };
 
+export type PaperRelevance = {
+  label: "read" | "skim" | "skip";
+  score: number;
+  reason: string;
+  related: Array<{ arxiv_id: string; note: string }>;
+};
+
 export type Paper = {
   id: string;
   arxiv_id: string;
@@ -17,6 +26,12 @@ export type Paper = {
   title?: string | null;
   authors?: string[] | null;
   abstract?: string | null;
+  brief?: Brief | null;
+  tags?: string[] | null;
+  // Only sent to the signed-in owner.
+  relevance?: PaperRelevance | null;
+  relevance_label?: string | null;
+  relevance_score?: number | null;
   summary_overview?: string | null;
   summary_overview_easy?: string | null;
   summary_overview_caveman?: string | null;

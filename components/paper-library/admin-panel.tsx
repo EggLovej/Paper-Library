@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { FormEvent } from "react";
 
 export function AdminPanel({
@@ -23,6 +24,12 @@ export function AdminPanel({
         <p className="rounded-full border border-[var(--desk-accent)] bg-[var(--desk-surface)] px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--desk-accent)]">
           Curator mode
         </p>
+        <Link
+          href="/profile"
+          className="inline-flex min-h-9 items-center rounded-md border border-[var(--desk-border)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-ink)] transition hover:bg-[var(--desk-surface-2)]"
+        >
+          Interest profile
+        </Link>
         <button
           type="button"
           disabled={isAuthBusy}

@@ -251,6 +251,10 @@ export function filterPapers({
         paper.summary_overview,
         paper.summary_contributions,
         paper.summary_prior_work_delta,
+        paper.brief?.tldr,
+        paper.brief?.method,
+        paper.brief?.novelty,
+        ...(paper.tags ?? []),
         ...(paper.authors ?? []),
       ]
         .filter(Boolean)

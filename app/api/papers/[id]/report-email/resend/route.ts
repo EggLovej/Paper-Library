@@ -1,64 +1,15 @@
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
-import { sendPaperReportEmail } from "@/lib/email/paper-report";
-import { formatModelName } from "@/lib/model-names";
+import {
+  REPORT_PAPER_COLUMNS,
+  buildPaperReport,
+  sendPaperReportEmail,
+} from "@/lib/email/paper-report";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-
-type ReportPaperRow = {
-  id: string;
-  arxiv_id: string;
-  title: string | null;
-  authors: string[] | null;
-  abstract: string | null;
-  summary_overview: string | null;
-  summary_contributions: string | null;
-  summary_prior_work_delta: string | null;
-  summary_project_ideas: string[] | null;
-  processing_status: string | null;
-  processing_model: string | null;
-};
-
-const REPORT_PAPER_COLUMNS = [
-  "id",
-  "arxiv_id",
-  "title",
-  "authors",
-  "abstract",
-  "summary_overview",
-  "summary_contributions",
-  "summary_prior_work_delta",
-  "summary_project_ideas",
-  "processing_status",
-  "processing_model",
-].join(", ");
-
-function getMissingReportField(paper: ReportPaperRow) {
-  if (paper.processing_status !== "completed") {
-    return "paper is not completed";
-  }
-
-  if (!paper.summary_overview) {
-    return "overview";
-  }
-
-  if (!paper.summary_contributions) {
-    return "main contributions";
-  }
-
-  if (!paper.summary_prior_work_delta) {
-    return "prior-work delta";
-  }
-
-  if (!paper.processing_model) {
-    return "model";
-  }
-
-  return null;
-}
 
 export async function POST(
   request: Request,
@@ -90,9 +41,9 @@ export async function POST(
 
   const { data: paper, error: loadError } = await supabase
     .from("papers")
-    .select(REPORT_PAPER_COLUMNS)
+    .select(`${REPORT_PAPER_COLUMNS}, processing_status`)
     .eq("id", id)
-    .maybeSingle<ReportPaperRow>();
+    .maybeSingle();
 
   if (loadError) {
     return Response.json(
@@ -105,29 +56,21 @@ export async function POST(
     return Response.json({ error: "Paper not found." }, { status: 404 });
   }
 
-  const missingField = getMissingReportField(paper);
+  const report =
+    paper.processing_status === "completed" ? buildPaperReport(paper) : null;
 
-  if (missingField) {
+  if (!report) {
     return Response.json(
-      { error: `The report email cannot be sent yet: missing ${missingField}.` },
+      {
+        error:
+          "The report email cannot be sent yet: the paper has not been read.",
+      },
       { status: 400 },
     );
   }
 
   try {
-    const emailResult = await sendPaperReportEmail({
-      paperId: paper.id,
-      arxivId: paper.arxiv_id,
-      pdfUrl: `https://arxiv.org/pdf/${paper.arxiv_id}`,
-      title: paper.title,
-      authors: paper.authors ?? [],
-      abstract: paper.abstract,
-      overview: paper.summary_overview!,
-      contributions: paper.summary_contributions!,
-      priorWorkDelta: paper.summary_prior_work_delta!,
-      projectIdeas: paper.summary_project_ideas ?? [],
-      model: formatModelName(paper.processing_model!),
-    });
+    const emailResult = await sendPaperReportEmail(report);
 
     if (emailResult.status !== "sent") {
       await logAdminAuditEvent(supabase, request, {

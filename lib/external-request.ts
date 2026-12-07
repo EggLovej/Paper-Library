@@ -16,12 +16,14 @@ export type ExternalService =
   | "arxiv"
   | "scholar_inbox"
   | "gemini"
+  | "anthropic"
   | "resend";
 
 const SERVICE_LABELS: Record<ExternalService, string> = {
   arxiv: "arXiv",
   scholar_inbox: "Scholar Inbox",
   gemini: "Gemini",
+  anthropic: "Claude",
   resend: "Resend",
 };
 

@@ -1,3 +1,5 @@
+import { BriefSchema, type Brief } from "@/lib/analysis/schema";
+import { formatModelName } from "@/lib/model-names";
 import {
   PAPER_RATING_LABELS,
   PAPER_RATINGS,
@@ -18,11 +20,104 @@ type PaperReportEmail = {
   title: string | null;
   authors: string[];
   abstract: string | null;
-  overview: string;
-  contributions: string;
-  priorWorkDelta: string;
-  projectIdeas: string[];
   model: string;
+  // A paper read into a brief is reported from the brief; older papers only
+  // have the three-paragraph summary.
+  content:
+    | {
+        kind: "brief";
+        brief: Brief;
+        relevance: { label: string; reason: string } | null;
+      }
+    | {
+        kind: "summary";
+        overview: string;
+        contributions: string;
+        priorWorkDelta: string;
+        projectIdeas: string[];
+      };
+};
+
+// The stored columns a report is built from.
+export const REPORT_PAPER_COLUMNS =
+  "id, arxiv_id, title, authors, abstract, brief, relevance, relevance_label, summary_overview, summary_contributions, summary_prior_work_delta, summary_project_ideas, processing_model";
+
+type ReportablePaper = {
+  id: string;
+  arxiv_id: string;
+  title: string | null;
+  authors: string[] | null;
+  abstract: string | null;
+  brief: unknown;
+  relevance: unknown;
+  relevance_label: string | null;
+  summary_overview: string | null;
+  summary_contributions: string | null;
+  summary_prior_work_delta: string | null;
+  summary_project_ideas: string[] | null;
+  processing_model: string | null;
+};
+
+function getRelevanceNote(label: string | null, relevance: unknown) {
+  if (!label || !relevance || typeof relevance !== "object") {
+    return null;
+  }
+
+  const reason = "reason" in relevance ? relevance.reason : null;
+
+  return typeof reason === "string" ? { label, reason } : null;
+}
+
+// Turns a stored paper into a report, or null when the paper has neither a
+// brief nor a complete older summary to report.
+export function buildPaperReport(
+  paper: ReportablePaper,
+): PaperReportEmail | null {
+  if (!paper.processing_model) {
+    return null;
+  }
+
+  const parsedBrief = BriefSchema.safeParse(paper.brief);
+  let content: PaperReportEmail["content"];
+
+  if (parsedBrief.success) {
+    content = {
+      kind: "brief",
+      brief: parsedBrief.data,
+      relevance: getRelevanceNote(paper.relevance_label, paper.relevance),
+    };
+  } else if (
+    paper.summary_overview &&
+    paper.summary_contributions &&
+    paper.summary_prior_work_delta
+  ) {
+    content = {
+      kind: "summary",
+      overview: paper.summary_overview,
+      contributions: paper.summary_contributions,
+      priorWorkDelta: paper.summary_prior_work_delta,
+      projectIdeas: paper.summary_project_ideas ?? [],
+    };
+  } else {
+    return null;
+  }
+
+  return {
+    paperId: paper.id,
+    arxivId: paper.arxiv_id,
+    pdfUrl: `https://arxiv.org/pdf/${paper.arxiv_id}`,
+    title: paper.title,
+    authors: paper.authors ?? [],
+    abstract: paper.abstract,
+    model: formatModelName(paper.processing_model),
+    content,
+  };
+}
+
+const RELEVANCE_HEADINGS: Record<string, string> = {
+  read: "Worth reading",
+  skim: "Worth a skim",
+  skip: "Probably a skip",
 };
 
 type ResendResponse = {
@@ -102,6 +197,67 @@ function getSubject(report: PaperReportEmail) {
   return `Paper summary: ${report.title ?? `arXiv ${report.arxivId}`}`;
 }
 
+const HEADING_STYLE =
+  "margin:24px 0 8px;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#71717a;";
+const TEXT_STYLE = "margin:0;font-size:15px;line-height:1.65;color:#3f3f46;";
+
+function listHtml(items: string[]) {
+  return `<ul style="margin:0;padding-left:20px;color:#3f3f46;font-size:15px;line-height:1.65;">${items
+    .map((item) => `<li style="margin:0 0 6px;">${item}</li>`)
+    .join("")}</ul>`;
+}
+
+function briefHtml(
+  brief: Brief,
+  relevance: { label: string; reason: string } | null,
+) {
+  const relevanceBox = relevance
+    ? `<div style="margin:0 0 20px;padding:14px 16px;border-radius:8px;background:#fefce8;border:1px solid #fde68a;">
+          <p style="margin:0 0 4px;font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#854d0e;">${escapeHtml(RELEVANCE_HEADINGS[relevance.label] ?? relevance.label)}</p>
+          <p style="margin:0;font-size:15px;line-height:1.6;color:#422006;">${escapeHtml(relevance.reason)}</p>
+        </div>`
+    : "";
+  const claims = brief.claims.map(
+    (claim) =>
+      `<strong style="color:#18181b;">${escapeHtml(claim.claim)}</strong><br>${escapeHtml(claim.evidence)} <span style="color:#71717a;">(${escapeHtml(claim.where)})</span>`,
+  );
+  const links = brief.links.map(
+    (link) =>
+      `${escapeHtml(link.kind)}: <a href="${escapeHtml(link.url)}" style="color:#0f766e;">${escapeHtml(link.url)}</a>`,
+  );
+
+  return `
+    ${relevanceBox}
+    <p style="margin:0;font-size:17px;line-height:1.6;color:#18181b;">${escapeHtml(brief.tldr)}</p>
+    ${claims.length ? `<h2 style="${HEADING_STYLE}">What it claims</h2>${listHtml(claims)}` : ""}
+    ${sectionHtml("How it works", brief.method)}
+    ${brief.caveats.length ? `<h2 style="${HEADING_STYLE}">Reasons for doubt</h2>${listHtml(brief.caveats.map(escapeHtml))}` : ""}
+    ${sectionHtml("What is new", brief.novelty)}
+    ${sectionHtml("If you have ten minutes", brief.reading_guide)}
+    ${links.length ? `<h2 style="${HEADING_STYLE}">Links</h2>${listHtml(links)}` : ""}
+    ${brief.tags.length ? `<p style="margin:20px 0 0;font-size:13px;color:#71717a;">${escapeHtml(brief.tags.join(" · "))}</p>` : ""}
+  `;
+}
+
+function summaryHtml(
+  summary: Extract<PaperReportEmail["content"], { kind: "summary" }>,
+) {
+  const projectIdeas = summary.projectIdeas.length
+    ? `<ol style="margin:8px 0 0;padding-left:20px;color:#3f3f46;font-size:15px;line-height:1.65;">${summary.projectIdeas
+        .map((idea) => `<li>${escapeHtml(idea)}</li>`)
+        .join("")}</ol>`
+    : `<p style="${TEXT_STYLE}">Pending</p>`;
+
+  return `
+    ${sectionHtml("Overview", summary.overview)}
+    ${sectionHtml("Main Contributions", summary.contributions)}
+    ${sectionHtml("Difference From Prior Work", summary.priorWorkDelta)}
+
+    <h2 style="${HEADING_STYLE}">Project Ideas</h2>
+    ${projectIdeas}
+  `;
+}
+
 function getHtml(report: PaperReportEmail) {
   const title = report.title ?? `arXiv ${report.arxivId}`;
   const buttons = PAPER_RATINGS.map((rating, index) =>
@@ -111,11 +267,6 @@ function getHtml(report: PaperReportEmail) {
       index === 0 ? "primary" : "soft",
     ),
   ).join("");
-  const projectIdeas = report.projectIdeas.length
-    ? `<ol style="margin:8px 0 0;padding-left:20px;color:#3f3f46;font-size:15px;line-height:1.65;">${report.projectIdeas
-        .map((idea) => `<li>${escapeHtml(idea)}</li>`)
-        .join("")}</ol>`
-    : `<p style="margin:0;font-size:15px;line-height:1.65;color:#3f3f46;">Pending</p>`;
 
   return `
     <div style="background:#f4f4f5;padding:24px;">
@@ -134,17 +285,71 @@ function getHtml(report: PaperReportEmail) {
           ${buttons}
         </div>
 
-        ${sectionHtml("Overview", report.overview)}
-        ${sectionHtml("Main Contributions", report.contributions)}
-        ${sectionHtml("Difference From Prior Work", report.priorWorkDelta)}
-
-        <h2 style="margin:24px 0 8px;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#71717a;">Project Ideas</h2>
-        ${projectIdeas}
+        ${
+          report.content.kind === "brief"
+            ? briefHtml(report.content.brief, report.content.relevance)
+            : summaryHtml(report.content)
+        }
 
         ${sectionHtml("Abstract", report.abstract)}
       </main>
     </div>
   `;
+}
+
+function briefText(
+  brief: Brief,
+  relevance: { label: string; reason: string } | null,
+) {
+  return [
+    ...(relevance
+      ? [
+          `${RELEVANCE_HEADINGS[relevance.label] ?? relevance.label}: ${relevance.reason}`,
+          "",
+        ]
+      : []),
+    brief.tldr,
+    "",
+    "What it claims",
+    ...brief.claims.map(
+      (claim) => `- ${claim.claim} ${claim.evidence} (${claim.where})`,
+    ),
+    "",
+    "How it works",
+    brief.method,
+    "",
+    "Reasons for doubt",
+    ...brief.caveats.map((caveat) => `- ${caveat}`),
+    "",
+    "What is new",
+    brief.novelty,
+    "",
+    "If you have ten minutes",
+    brief.reading_guide,
+    ...(brief.links.length
+      ? ["", "Links", ...brief.links.map((link) => `- ${link.kind}: ${link.url}`)]
+      : []),
+  ];
+}
+
+function summaryText(
+  summary: Extract<PaperReportEmail["content"], { kind: "summary" }>,
+) {
+  return [
+    "Overview",
+    summary.overview,
+    "",
+    "Main Contributions",
+    summary.contributions,
+    "",
+    "Difference From Prior Work",
+    summary.priorWorkDelta,
+    "",
+    "Project Ideas",
+    ...(summary.projectIdeas.length
+      ? summary.projectIdeas.map((idea) => `- ${idea}`)
+      : ["Pending"]),
+  ];
 }
 
 function getText(report: PaperReportEmail) {
@@ -164,19 +369,9 @@ function getText(report: PaperReportEmail) {
     "Verdict:",
     ratingLinks,
     "",
-    "Overview",
-    report.overview,
-    "",
-    "Main Contributions",
-    report.contributions,
-    "",
-    "Difference From Prior Work",
-    report.priorWorkDelta,
-    "",
-    "Project Ideas",
-    ...(report.projectIdeas.length
-      ? report.projectIdeas.map((idea) => `- ${idea}`)
-      : ["Pending"]),
+    ...(report.content.kind === "brief"
+      ? briefText(report.content.brief, report.content.relevance)
+      : summaryText(report.content)),
     "",
     "Abstract",
     report.abstract ?? "Pending",

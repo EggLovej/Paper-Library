@@ -98,6 +98,7 @@ export function getStatusClasses(value?: string | null) {
     case "pending":
       return "bg-stone-100 text-stone-700 ring-stone-300 dark:bg-stone-900 dark:text-stone-200 dark:ring-stone-700";
     case "failed":
+    case "refused":
       return "bg-red-50 text-red-700 ring-red-200 dark:bg-red-950 dark:text-red-200 dark:ring-red-900";
     default:
       return "bg-[var(--desk-surface-2)] text-[var(--desk-muted)] ring-[var(--desk-border)]";
