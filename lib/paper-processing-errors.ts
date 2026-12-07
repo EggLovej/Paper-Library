@@ -15,6 +15,10 @@ export class RetryablePaperProcessingError extends Error {
   readonly retryable = true;
 }
 
+// The model declined to read the paper. Trying again would get the same
+// answer, and the paper is marked as refused instead of failed.
+export class PaperRefusedError extends PermanentPaperProcessingError {}
+
 function getNumericStatus(error: unknown) {
   if (!error || typeof error !== "object") {
     return null;

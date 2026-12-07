@@ -12,11 +12,19 @@ import {
   getPaperTitle,
   getRatingClasses,
 } from "./paper-ui";
+import { PaperBrief } from "./paper-brief";
 import { RatingPicker } from "./rating-picker";
 import { StatusPill } from "./status-pill";
 import type { ComplexityMode, Paper, SavedProjectIdea } from "./types";
 
-type DossierTab = "digest" | "contributions" | "prior" | "ideas" | "abstract" | "details";
+type DossierTab =
+  | "brief"
+  | "digest"
+  | "contributions"
+  | "prior"
+  | "ideas"
+  | "abstract"
+  | "details";
 
 type PaperDetailPanelProps = {
   isAdmin: boolean;
@@ -34,9 +42,17 @@ type PaperDetailPanelProps = {
   busyProjectIdeaTexts: Set<string>;
   hasPrevious: boolean;
   hasNext: boolean;
+  titleByArxivId: Map<string, string>;
 };
 
-const DOSSIER_TABS: Array<{ value: DossierTab; label: string }> = [
+// A paper that has a brief shows it in place of the older three summaries.
+const BRIEF_TABS: Array<{ value: DossierTab; label: string }> = [
+  { value: "brief", label: "Brief" },
+  { value: "abstract", label: "Abstract" },
+  { value: "details", label: "Details" },
+];
+
+const SUMMARY_TABS: Array<{ value: DossierTab; label: string }> = [
   { value: "digest", label: "Digest" },
   { value: "contributions", label: "Contributions" },
   { value: "prior", label: "Prior Work" },
@@ -61,11 +77,17 @@ export function PaperDetailPanel({
   busyProjectIdeaTexts,
   hasPrevious,
   hasNext,
+  titleByArxivId,
 }: PaperDetailPanelProps) {
   const title = getPaperTitle(paper);
   const source =
     paper.source === "scholar_inbox" ? "Scholar Inbox" : "Manual entry";
-  const [activeTab, setActiveTab] = useState<DossierTab>("digest");
+  const tabs = paper.brief ? BRIEF_TABS : SUMMARY_TABS;
+  const [selectedTab, setActiveTab] = useState<DossierTab>(tabs[0].value);
+  // The brief can arrive while the panel is open, which changes the tabs.
+  const activeTab = tabs.some((tab) => tab.value === selectedTab)
+    ? selectedTab
+    : tabs[0].value;
   const [complexityMode, setComplexityMode] =
     useState<ComplexityMode>("normal");
 
@@ -201,7 +223,7 @@ export function PaperDetailPanel({
               aria-label="Dossier sections"
               className="flex gap-2 overflow-x-auto pb-1"
             >
-              {DOSSIER_TABS.map((tab) => (
+              {tabs.map((tab) => (
                 <button
                   key={tab.value}
                   type="button"
@@ -217,7 +239,13 @@ export function PaperDetailPanel({
               ))}
             </nav>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div
+              className={
+                paper.brief
+                  ? "hidden"
+                  : "flex flex-col gap-2 sm:flex-row sm:items-center"
+              }
+            >
               <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
                 Explanation lens
               </span>
@@ -243,6 +271,13 @@ export function PaperDetailPanel({
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
           <div className="mx-auto max-w-4xl">
+            {activeTab === "brief" && paper.brief ? (
+              <PaperBrief
+                brief={paper.brief}
+                relevance={isAdmin ? paper.relevance : null}
+                titleByArxivId={titleByArxivId}
+              />
+            ) : null}
             {activeTab === "digest" ? (
               <ReadingSection title="Digest" value={tabContent.digest} />
             ) : null}

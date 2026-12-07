@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 
-const ADMIN_COOKIE_NAME =
+export const ADMIN_COOKIE_NAME =
   process.env.NODE_ENV === "production"
     ? "__Host-paper_library_admin"
     : "paper_library_admin";

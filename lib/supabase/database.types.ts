@@ -63,6 +63,24 @@ export type Database = {
         }
         Relationships: []
       }
+      app_settings: {
+        Row: {
+          key: string
+          updated_at: string
+          value: Json
+        }
+        Insert: {
+          key: string
+          updated_at?: string
+          value: Json
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          value?: Json
+        }
+        Relationships: []
+      }
       gmail_ingested_messages: {
         Row: {
           created_at: string
@@ -108,42 +126,60 @@ export type Database = {
       paper_generation_runs: {
         Row: {
           arxiv_id: string
+          cache_creation_input_tokens: number | null
+          cache_read_input_tokens: number | null
           created_at: string
           error: string | null
           id: string
+          input_tokens: number | null
           latency_ms: number | null
           model: string
           output: Json | null
+          output_tokens: number | null
           paper_id: string
           prompt_text: string
           prompt_version: string
           status: string
+          step: string | null
+          stop_reason: string | null
         }
         Insert: {
           arxiv_id: string
+          cache_creation_input_tokens?: number | null
+          cache_read_input_tokens?: number | null
           created_at?: string
           error?: string | null
           id?: string
+          input_tokens?: number | null
           latency_ms?: number | null
           model: string
           output?: Json | null
+          output_tokens?: number | null
           paper_id: string
           prompt_text: string
           prompt_version: string
           status: string
+          step?: string | null
+          stop_reason?: string | null
         }
         Update: {
           arxiv_id?: string
+          cache_creation_input_tokens?: number | null
+          cache_read_input_tokens?: number | null
           created_at?: string
           error?: string | null
           id?: string
+          input_tokens?: number | null
           latency_ms?: number | null
           model?: string
           output?: Json | null
+          output_tokens?: number | null
           paper_id?: string
           prompt_text?: string
           prompt_version?: string
           status?: string
+          step?: string | null
+          stop_reason?: string | null
         }
         Relationships: [
           {
@@ -151,6 +187,13 @@ export type Database = {
             columns: ["paper_id"]
             isOneToOne: false
             referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "paper_generation_runs_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers_public"
             referencedColumns: ["id"]
           },
         ]
@@ -164,6 +207,7 @@ export type Database = {
           completed_steps: string[]
           created_at: string
           id: string
+          kind: string
           last_error: string | null
           locked_at: string | null
           max_attempts: number
@@ -180,6 +224,7 @@ export type Database = {
           completed_steps?: string[]
           created_at?: string
           id?: string
+          kind?: string
           last_error?: string | null
           locked_at?: string | null
           max_attempts?: number
@@ -196,6 +241,7 @@ export type Database = {
           completed_steps?: string[]
           created_at?: string
           id?: string
+          kind?: string
           last_error?: string | null
           locked_at?: string | null
           max_attempts?: number
@@ -212,6 +258,13 @@ export type Database = {
             referencedRelation: "papers"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "paper_processing_jobs_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers_public"
+            referencedColumns: ["id"]
+          },
         ]
       }
       papers: {
@@ -219,12 +272,18 @@ export type Database = {
           abstract: string | null
           arxiv_id: string
           authors: string[] | null
+          brief: Json | null
+          brief_prompt_version: string | null
           created_at: string
           id: string
           processing_error: string | null
           processing_model: string | null
           processing_status: string
           rating: string | null
+          relevance: Json | null
+          relevance_label: string | null
+          relevance_profile_version: number | null
+          relevance_score: number | null
           report_email_error: string | null
           report_email_sent_at: string | null
           source: string | null
@@ -240,6 +299,7 @@ export type Database = {
           summary_prior_work_delta_caveman: string | null
           summary_prior_work_delta_easy: string | null
           summary_project_ideas: string[] | null
+          tags: string[]
           title: string | null
           updated_at: string
           url: string
@@ -248,12 +308,18 @@ export type Database = {
           abstract?: string | null
           arxiv_id: string
           authors?: string[] | null
+          brief?: Json | null
+          brief_prompt_version?: string | null
           created_at?: string
           id?: string
           processing_error?: string | null
           processing_model?: string | null
           processing_status?: string
           rating?: string | null
+          relevance?: Json | null
+          relevance_label?: string | null
+          relevance_profile_version?: number | null
+          relevance_score?: number | null
           report_email_error?: string | null
           report_email_sent_at?: string | null
           source?: string | null
@@ -269,6 +335,7 @@ export type Database = {
           summary_prior_work_delta_caveman?: string | null
           summary_prior_work_delta_easy?: string | null
           summary_project_ideas?: string[] | null
+          tags?: string[]
           title?: string | null
           updated_at?: string
           url: string
@@ -277,12 +344,18 @@ export type Database = {
           abstract?: string | null
           arxiv_id?: string
           authors?: string[] | null
+          brief?: Json | null
+          brief_prompt_version?: string | null
           created_at?: string
           id?: string
           processing_error?: string | null
           processing_model?: string | null
           processing_status?: string
           rating?: string | null
+          relevance?: Json | null
+          relevance_label?: string | null
+          relevance_profile_version?: number | null
+          relevance_score?: number | null
           report_email_error?: string | null
           report_email_sent_at?: string | null
           source?: string | null
@@ -298,6 +371,7 @@ export type Database = {
           summary_prior_work_delta_caveman?: string | null
           summary_prior_work_delta_easy?: string | null
           summary_project_ideas?: string[] | null
+          tags?: string[]
           title?: string | null
           updated_at?: string
           url?: string
@@ -340,11 +414,92 @@ export type Database = {
             referencedRelation: "papers"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "saved_project_ideas_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: false
+            referencedRelation: "papers_public"
+            referencedColumns: ["id"]
+          },
         ]
       }
     }
     Views: {
-      [_ in never]: never
+      papers_public: {
+        Row: {
+          abstract: string | null
+          arxiv_id: string | null
+          authors: string[] | null
+          brief: Json | null
+          created_at: string | null
+          id: string | null
+          processing_model: string | null
+          processing_status: string | null
+          rating: string | null
+          summary_contributions: string | null
+          summary_contributions_caveman: string | null
+          summary_contributions_easy: string | null
+          summary_overview: string | null
+          summary_overview_caveman: string | null
+          summary_overview_easy: string | null
+          summary_prior_work_delta: string | null
+          summary_prior_work_delta_caveman: string | null
+          summary_prior_work_delta_easy: string | null
+          summary_project_ideas: string[] | null
+          tags: string[] | null
+          title: string | null
+          url: string | null
+        }
+        Insert: {
+          abstract?: string | null
+          arxiv_id?: string | null
+          authors?: string[] | null
+          brief?: Json | null
+          created_at?: string | null
+          id?: string | null
+          processing_model?: string | null
+          processing_status?: string | null
+          rating?: string | null
+          summary_contributions?: string | null
+          summary_contributions_caveman?: string | null
+          summary_contributions_easy?: string | null
+          summary_overview?: string | null
+          summary_overview_caveman?: string | null
+          summary_overview_easy?: string | null
+          summary_prior_work_delta?: string | null
+          summary_prior_work_delta_caveman?: string | null
+          summary_prior_work_delta_easy?: string | null
+          summary_project_ideas?: string[] | null
+          tags?: string[] | null
+          title?: string | null
+          url?: string | null
+        }
+        Update: {
+          abstract?: string | null
+          arxiv_id?: string | null
+          authors?: string[] | null
+          brief?: Json | null
+          created_at?: string | null
+          id?: string | null
+          processing_model?: string | null
+          processing_status?: string | null
+          rating?: string | null
+          summary_contributions?: string | null
+          summary_contributions_caveman?: string | null
+          summary_contributions_easy?: string | null
+          summary_overview?: string | null
+          summary_overview_caveman?: string | null
+          summary_overview_easy?: string | null
+          summary_prior_work_delta?: string | null
+          summary_prior_work_delta_caveman?: string | null
+          summary_prior_work_delta_easy?: string | null
+          summary_project_ideas?: string[] | null
+          tags?: string[] | null
+          title?: string | null
+          url?: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       claim_next_paper_processing_job: {

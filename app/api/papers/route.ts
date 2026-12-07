@@ -33,13 +33,21 @@ type PaperProcessingJobRow = {
   updated_at: string;
 };
 
-const PUBLIC_PAPER_COLUMNS = [
+// What a signed-in owner sees in addition to the public columns, which the
+// papers_public view defines.
+const ADMIN_PAPER_COLUMNS = [
   "id",
   "arxiv_id",
   "url",
   "title",
   "authors",
   "abstract",
+  "brief",
+  "tags",
+  "relevance",
+  "relevance_label",
+  "relevance_score",
+  "relevance_profile_version",
   "summary_overview",
   "summary_overview_easy",
   "summary_overview_caveman",
@@ -53,10 +61,14 @@ const PUBLIC_PAPER_COLUMNS = [
   "rating",
   "processing_status",
   "processing_model",
+  "processing_error",
+  "source",
+  "source_paper_id",
+  "source_message_id",
+  "report_email_sent_at",
+  "report_email_error",
   "created_at",
 ].join(", ");
-
-const ADMIN_PAPER_COLUMNS = `${PUBLIC_PAPER_COLUMNS}, processing_error, source, source_paper_id, source_message_id, report_email_sent_at, report_email_error`;
 
 const PUBLIC_JOB_COLUMNS =
   "id, paper_id, status, attempts, run_after, locked_at, completed_at, created_at, updated_at";
@@ -71,11 +83,18 @@ export async function GET(request: Request) {
     return missingSupabaseResponse();
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .select(isAdmin ? ADMIN_PAPER_COLUMNS : PUBLIC_PAPER_COLUMNS)
-    .order("created_at", { ascending: false })
-    .returns<PaperRow[]>();
+  // Visitors read through the view, so nothing private can reach them.
+  const { data, error } = isAdmin
+    ? await supabase
+        .from("papers")
+        .select(ADMIN_PAPER_COLUMNS)
+        .order("created_at", { ascending: false })
+        .returns<PaperRow[]>()
+    : await supabase
+        .from("papers_public")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .returns<PaperRow[]>();
 
   if (error) {
     return Response.json(

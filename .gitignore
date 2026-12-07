@@ -41,3 +41,6 @@ scholar-debug.json
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# backfill working files (state, downloaded PDFs)
+/.backfill/

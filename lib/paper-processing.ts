@@ -1,17 +1,40 @@
 import { GoogleGenAI } from "@google/genai";
 
+import {
+  getClaudeModel,
+  readPaperWithClaude,
+  scorePaperWithClaude,
+} from "./analysis/claude";
+import { loadInterestProfile } from "./analysis/profile";
+import {
+  READ_PROMPT_VERSION,
+  READ_SYSTEM_PROMPT,
+  SCORE_PROMPT_VERSION,
+  SCORE_SYSTEM_PROMPT,
+} from "./analysis/prompts";
+import {
+  pickRelatedShortlist,
+  rankKnownTags,
+  type LibraryPaper,
+} from "./analysis/related";
+import { recordAnalysisRun } from "./analysis/runs";
+import { BriefSchema, type Brief } from "./analysis/schema";
+import { fetchArxivMetadata } from "./arxiv-metadata";
+import { downloadArxivPdf } from "./arxiv-pdf";
 import { logSystemAuditEvent } from "./auth/audit";
-import { sendPaperReportEmail } from "./email/paper-report";
+import {
+  REPORT_PAPER_COLUMNS,
+  buildPaperReport,
+  sendPaperReportEmail,
+} from "./email/paper-report";
 import { getErrorMessage } from "./errors";
 import {
   ExternalRequestError,
-  fetchExternalResource,
   invalidExternalResponseError,
 } from "./external-request";
-import { formatModelName } from "./model-names";
 import {
+  PaperRefusedError,
   PermanentPaperProcessingError,
-  RetryablePaperProcessingError,
 } from "./paper-processing-errors";
 import type { SupabaseServerClient } from "./supabase/server";
 
@@ -32,9 +55,13 @@ type PaperSummary = {
 };
 
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const ARXIV_PDF_TIMEOUT_MS = 30_000;
-const ARXIV_PDF_MAX_BYTES = 40 * 1024 * 1024;
 const GEMINI_TIMEOUT_MS = 180_000;
+
+// Which model reads new papers. Gemini writes the older three-paragraph
+// summary; Claude writes a brief and judges it against the interest profile.
+export function getAnalysisProvider() {
+  return process.env.ANALYSIS_PROVIDER === "claude" ? "claude" : "gemini";
+}
 
 export function getGeminiApiKey() {
   return (
@@ -106,25 +133,7 @@ async function summarizePaper(arxivId: string) {
     );
   }
 
-  const { response: pdfResponse, body: pdfBytes } = await fetchExternalResource(
-    `https://arxiv.org/pdf/${arxivId}`,
-    { headers: { Accept: "application/pdf" } },
-    {
-      service: "arxiv",
-      timeoutMs: ARXIV_PDF_TIMEOUT_MS,
-      maxBytes: ARXIV_PDF_MAX_BYTES,
-    },
-  );
-  const pdfContentType = pdfResponse.headers.get("content-type") ?? "";
-
-  if (!pdfContentType.toLowerCase().startsWith("application/pdf")) {
-    // arXiv answers 200 with an HTML notice while a new paper's PDF is still
-    // being generated, so this is worth another attempt.
-    throw new RetryablePaperProcessingError(
-      "arXiv did not return a PDF for this paper yet.",
-    );
-  }
-
+  const pdfBytes = await downloadArxivPdf(arxivId);
   const pdfBuffer = Buffer.from(pdfBytes);
   const ai = new GoogleGenAI({ apiKey });
   const model = getGeminiModel();
@@ -207,31 +216,143 @@ async function summarizePaper(arxivId: string) {
   };
 }
 
-// Step "read": downloads the PDF, has the model summarize it and stores the
-// summary. Throws when it fails; the queue decides between another attempt and
-// giving up.
-export async function readPaper(
-  supabase: SupabaseServerClient,
-  paperId: string,
-  arxivId: string,
-) {
-  await supabase
-    .from("papers")
-    .update({
-      processing_status: "processing",
-      processing_error: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paperId);
+type PaperIdentity = {
+  paperId: string;
+  arxivId: string;
+};
 
+// Title, authors and abstract come from arXiv. This looks up every paper that
+// has none yet in one request, so titles show up before the papers are read.
+export async function fillMissingPaperMetadata(
+  supabase: SupabaseServerClient,
+) {
+  const { data: papers, error } = await supabase
+    .from("papers")
+    .select("id, arxiv_id")
+    .is("title", null)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  if (!papers || papers.length === 0) {
+    return 0;
+  }
+
+  const metadata = await fetchArxivMetadata(
+    papers.map((paper) => paper.arxiv_id),
+  );
+  let filled = 0;
+
+  for (const paper of papers) {
+    const found = metadata.get(paper.arxiv_id);
+
+    if (!found) {
+      continue;
+    }
+
+    const { error: updateError } = await supabase
+      .from("papers")
+      .update({
+        title: found.title,
+        authors: found.authors,
+        abstract: found.abstract || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", paper.id)
+      .is("title", null);
+
+    if (!updateError) {
+      filled += 1;
+    }
+  }
+
+  return filled;
+}
+
+// The title and authors of one paper, asking arXiv when they are not stored
+// yet. A paper can be read without them, so a failed lookup is not an error.
+async function loadPaperMetadata(
+  supabase: SupabaseServerClient,
+  { paperId, arxivId }: PaperIdentity,
+) {
+  const { data: paper } = await supabase
+    .from("papers")
+    .select("title, authors")
+    .eq("id", paperId)
+    .maybeSingle();
+
+  if (paper?.title) {
+    return { title: paper.title, authors: paper.authors ?? [] };
+  }
+
+  try {
+    const found = (await fetchArxivMetadata([arxivId])).get(arxivId);
+
+    if (found) {
+      await supabase
+        .from("papers")
+        .update({
+          title: found.title,
+          authors: found.authors,
+          abstract: found.abstract || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", paperId);
+
+      return { title: found.title, authors: found.authors };
+    }
+  } catch (error) {
+    console.warn("arXiv metadata could not be loaded", {
+      arxivId,
+      error: getErrorMessage(error, "Unknown error."),
+    });
+  }
+
+  return { title: null, authors: [] as string[] };
+}
+
+// The tags already in use, most common first, so that a new paper can join an
+// existing group instead of opening a near-duplicate one.
+async function loadKnownTags(supabase: SupabaseServerClient) {
+  const { data } = await supabase
+    .from("papers")
+    .select("tags")
+    .not("tags", "eq", "{}");
+
+  return rankKnownTags((data ?? []).map((row) => row.tags));
+}
+
+function parseBrief(value: unknown): Brief | null {
+  const parsed = BriefSchema.safeParse(value);
+
+  return parsed.success ? parsed.data : null;
+}
+
+async function readPaperIntoSummary(
+  supabase: SupabaseServerClient,
+  { paperId, arxivId }: PaperIdentity,
+) {
   const { model, summary } = await summarizePaper(arxivId);
+  const { data: known } = await supabase
+    .from("papers")
+    .select("title")
+    .eq("id", paperId)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("papers")
     .update({
-      title: summary.title,
-      authors: summary.authors,
-      abstract: summary.abstract || null,
+      // arXiv's own title and authors win over the model's transcription.
+      ...(known?.title
+        ? {}
+        : {
+            title: summary.title,
+            authors: summary.authors,
+            abstract: summary.abstract || null,
+          }),
       summary_overview: summary.overview,
       summary_overview_easy: summary.overview_easy,
       summary_overview_caveman: summary.overview_caveman,
@@ -254,25 +375,245 @@ export async function readPaper(
   }
 }
 
-type ReportPaperRow = {
-  id: string;
-  arxiv_id: string;
-  title: string | null;
-  authors: string[] | null;
-  abstract: string | null;
-  summary_overview: string | null;
-  summary_contributions: string | null;
-  summary_prior_work_delta: string | null;
-  summary_project_ideas: string[] | null;
-  processing_model: string | null;
-  report_email_sent_at: string | null;
-};
+async function readPaperIntoBrief(
+  supabase: SupabaseServerClient,
+  identity: PaperIdentity,
+) {
+  const { paperId, arxivId } = identity;
+  const metadata = await loadPaperMetadata(supabase, identity);
+  const pdf = await downloadArxivPdf(arxivId);
+  const knownTags = await loadKnownTags(supabase);
+  const startedAt = Date.now();
+  let result: Awaited<ReturnType<typeof readPaperWithClaude>>;
 
-const REPORT_PAPER_COLUMNS =
-  "id, arxiv_id, title, authors, abstract, summary_overview, summary_contributions, summary_prior_work_delta, summary_project_ideas, processing_model, report_email_sent_at";
+  try {
+    result = await readPaperWithClaude({
+      pdf,
+      arxivId,
+      title: metadata.title,
+      authors: metadata.authors,
+      knownTags,
+    });
+  } catch (error) {
+    await recordAnalysisRun(supabase, identity, "read", {
+      status: "failed",
+      error: getErrorMessage(error, "Unknown error."),
+      model: getClaudeModel(),
+      promptVersion: READ_PROMPT_VERSION,
+      promptText: READ_SYSTEM_PROMPT,
+      latencyMs: Date.now() - startedAt,
+    });
+
+    throw error;
+  }
+
+  if (result.status === "refused") {
+    const message = `Claude declined to read this paper${result.category ? ` (${result.category})` : ""}.`;
+
+    await recordAnalysisRun(supabase, identity, "read", {
+      status: "refused",
+      run: result.run,
+      error: result.explanation ?? message,
+    });
+
+    throw new PaperRefusedError(message);
+  }
+
+  await recordAnalysisRun(supabase, identity, "read", {
+    status: "completed",
+    run: result.run,
+    output: result.output,
+  });
+
+  const { error } = await supabase
+    .from("papers")
+    .update({
+      brief: result.output,
+      brief_prompt_version: result.run.promptVersion,
+      tags: result.output.tags,
+      // The relevance was judged on an earlier brief, if at all.
+      relevance: null,
+      relevance_label: null,
+      relevance_score: null,
+      relevance_profile_version: null,
+      processing_status: "completed",
+      processing_error: null,
+      processing_model: result.run.model,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", paperId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+// Step "read": downloads the PDF, has the model read it and stores the
+// result. Throws when it fails; the queue decides between another attempt and
+// giving up.
+export async function readPaper(
+  supabase: SupabaseServerClient,
+  paperId: string,
+  arxivId: string,
+) {
+  await supabase
+    .from("papers")
+    .update({
+      processing_status: "processing",
+      processing_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", paperId);
+
+  if (getAnalysisProvider() === "claude") {
+    await readPaperIntoBrief(supabase, { paperId, arxivId });
+  } else {
+    await readPaperIntoSummary(supabase, { paperId, arxivId });
+  }
+}
+
+function getTldr(brief: unknown) {
+  if (brief && typeof brief === "object" && "tldr" in brief) {
+    return typeof brief.tldr === "string" ? brief.tldr : null;
+  }
+
+  return null;
+}
+
+async function loadLibrary(
+  supabase: SupabaseServerClient,
+): Promise<LibraryPaper[]> {
+  const { data, error } = await supabase
+    .from("papers")
+    .select("arxiv_id, title, tags, brief, summary_overview, rating")
+    .eq("processing_status", "completed");
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (data ?? []).map((paper) => ({
+    arxivId: paper.arxiv_id,
+    title: paper.title,
+    tags: paper.tags ?? [],
+    summary:
+      getTldr(paper.brief) ?? paper.summary_overview?.slice(0, 320) ?? null,
+    verdict: paper.rating,
+  }));
+}
+
+// Step "score": judges a paper that has a brief against the owner's interest
+// profile and stores the result. It works from the stored brief, so it never
+// reads a PDF and can run again whenever the profile changes. Papers without
+// a brief, and a library without a profile, are left as they are.
+export async function scorePaper(
+  supabase: SupabaseServerClient,
+  paperId: string,
+) {
+  if (getAnalysisProvider() !== "claude") {
+    return;
+  }
+
+  const { data: paper, error: loadError } = await supabase
+    .from("papers")
+    .select("id, arxiv_id, title, authors, brief")
+    .eq("id", paperId)
+    .maybeSingle();
+
+  if (loadError) {
+    throw new Error(loadError.message);
+  }
+
+  const brief = parseBrief(paper?.brief);
+
+  if (!paper || !brief) {
+    return;
+  }
+
+  const profile = await loadInterestProfile(supabase);
+
+  if (!profile) {
+    return;
+  }
+
+  const identity = { paperId: paper.id, arxivId: paper.arxiv_id };
+  const shortlist = pickRelatedShortlist(
+    {
+      arxivId: paper.arxiv_id,
+      title: paper.title,
+      tags: brief.tags,
+      summary: brief.tldr,
+    },
+    await loadLibrary(supabase),
+  );
+  const startedAt = Date.now();
+  let result: Awaited<ReturnType<typeof scorePaperWithClaude>>;
+
+  try {
+    result = await scorePaperWithClaude({
+      profile: profile.statement,
+      paper: {
+        arxivId: paper.arxiv_id,
+        title: paper.title,
+        authors: paper.authors ?? [],
+        brief,
+      },
+      shortlist,
+    });
+  } catch (error) {
+    await recordAnalysisRun(supabase, identity, "score", {
+      status: "failed",
+      error: getErrorMessage(error, "Unknown error."),
+      model: getClaudeModel(),
+      promptVersion: SCORE_PROMPT_VERSION,
+      promptText: SCORE_SYSTEM_PROMPT,
+      latencyMs: Date.now() - startedAt,
+    });
+
+    throw error;
+  }
+
+  if (result.status === "refused") {
+    // The paper stays readable without a relevance note.
+    await recordAnalysisRun(supabase, identity, "score", {
+      status: "refused",
+      run: result.run,
+      error: result.explanation ?? "Claude declined to judge this paper.",
+    });
+
+    return;
+  }
+
+  await recordAnalysisRun(supabase, identity, "score", {
+    status: "completed",
+    run: result.run,
+    output: result.output,
+  });
+
+  const { error } = await supabase
+    .from("papers")
+    .update({
+      relevance: {
+        ...result.output,
+        profile_version: profile.version,
+        model: result.run.model,
+        prompt_version: result.run.promptVersion,
+        scored_at: new Date().toISOString(),
+      },
+      relevance_label: result.output.label,
+      relevance_score: result.output.score,
+      relevance_profile_version: profile.version,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", paperId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
 
 // Step "notify": emails the report for a paper that has been read. It works
-// from the stored summary, so it can run in a later attempt than the read.
+// from what is stored, so it can run in a later attempt than the read.
 // Throws when the email could not be sent.
 export async function sendPaperReport(
   supabase: SupabaseServerClient,
@@ -280,9 +621,9 @@ export async function sendPaperReport(
 ) {
   const { data: paper, error: loadError } = await supabase
     .from("papers")
-    .select(REPORT_PAPER_COLUMNS)
+    .select(`${REPORT_PAPER_COLUMNS}, report_email_sent_at`)
     .eq("id", paperId)
-    .maybeSingle<ReportPaperRow>();
+    .maybeSingle();
 
   if (loadError) {
     throw new Error(loadError.message);
@@ -299,12 +640,9 @@ export async function sendPaperReport(
     return;
   }
 
-  if (
-    !paper.summary_overview ||
-    !paper.summary_contributions ||
-    !paper.summary_prior_work_delta ||
-    !paper.processing_model
-  ) {
+  const report = buildPaperReport(paper);
+
+  if (!report) {
     throw new PermanentPaperProcessingError(
       "The report cannot be sent: the paper has no stored summary.",
     );
@@ -318,19 +656,7 @@ export async function sendPaperReport(
   let emailResult: Awaited<ReturnType<typeof sendPaperReportEmail>>;
 
   try {
-    emailResult = await sendPaperReportEmail({
-      paperId: paper.id,
-      arxivId: paper.arxiv_id,
-      pdfUrl: `https://arxiv.org/pdf/${paper.arxiv_id}`,
-      title: paper.title,
-      authors: paper.authors ?? [],
-      abstract: paper.abstract,
-      overview: paper.summary_overview,
-      contributions: paper.summary_contributions,
-      priorWorkDelta: paper.summary_prior_work_delta,
-      projectIdeas: paper.summary_project_ideas ?? [],
-      model: formatModelName(paper.processing_model),
-    });
+    emailResult = await sendPaperReportEmail(report);
   } catch (emailError) {
     const emailErrorMessage = getErrorMessage(
       emailError,

@@ -2,8 +2,16 @@ import { logSystemAuditEvent } from "@/lib/auth/audit";
 import { getErrorMessage } from "@/lib/errors";
 import { getPaperProcessingFailureDisposition } from "@/lib/jobs/paper-processing-policy";
 import { runJobSteps, runWorkerLoop } from "@/lib/jobs/worker";
-import { readPaper, sendPaperReport } from "@/lib/paper-processing";
-import { classifyPaperProcessingError } from "@/lib/paper-processing-errors";
+import {
+  fillMissingPaperMetadata,
+  readPaper,
+  scorePaper,
+  sendPaperReport,
+} from "@/lib/paper-processing";
+import {
+  PaperRefusedError,
+  classifyPaperProcessingError,
+} from "@/lib/paper-processing-errors";
 import type { Database } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
@@ -33,12 +41,18 @@ const INVOCATION_MARGIN_MS = 10_000;
 // The steps of a job, in order. A job records the ones it has finished, so
 // another attempt continues after the last finished step.
 const STEP_READ = "read";
+const STEP_SCORE = "score";
 const STEP_NOTIFY = "notify";
+
+// 'process' takes a paper from the PDF to the report. 'rescore' only judges
+// an already read paper again, after the interest profile has changed.
+export type PaperJobKind = "process" | "rescore";
 
 export async function enqueuePaperProcessingJob(
   supabase: SupabaseServerClient,
   paperId: string,
   arxivId: string,
+  kind: PaperJobKind = "process",
 ) {
   const { data: existingJob, error: existingJobError } = await supabase
     .from("paper_processing_jobs")
@@ -61,6 +75,7 @@ export async function enqueuePaperProcessingJob(
       paper_id: paperId,
       arxiv_id: arxivId,
       status: "pending",
+      kind,
     })
     .select("id, status")
     .single<{ id: string; status: string }>();
@@ -89,7 +104,7 @@ async function claimNextPaperProcessingJob(supabase: SupabaseServerClient) {
 
 type JobSettlement = {
   jobStatus: "completed" | "pending" | "failed";
-  paperStatus?: "pending" | "failed";
+  paperStatus?: "pending" | "failed" | "refused";
   error: string | null;
   runAfter?: string;
 };
@@ -145,21 +160,24 @@ async function settleJob(
   return true;
 }
 
-async function loadCompletedSteps(
+async function loadJobProgress(
   supabase: SupabaseServerClient,
   jobId: string,
 ) {
   const { data, error } = await supabase
     .from("paper_processing_jobs")
-    .select("completed_steps")
+    .select("completed_steps, kind")
     .eq("id", jobId)
-    .maybeSingle<{ completed_steps: string[] | null }>();
+    .maybeSingle();
 
   if (error) {
     throw new Error(error.message);
   }
 
-  return data?.completed_steps ?? [];
+  return {
+    completedSteps: data?.completed_steps ?? [],
+    kind: (data?.kind === "rescore" ? "rescore" : "process") as PaperJobKind,
+  };
 }
 
 // Records the finished steps on the job. Like every write of a claimed job it
@@ -211,19 +229,27 @@ async function processClaimedJob(
     metadata: auditMetadata,
   });
 
-  const completedSteps = await loadCompletedSteps(supabase, job.job_id);
+  const { completedSteps, kind } = await loadJobProgress(supabase, job.job_id);
+  const scoreStep = {
+    name: STEP_SCORE,
+    run: () => scorePaper(supabase, job.paper_id),
+  };
   const stepsResult = await runJobSteps({
     completedSteps,
-    steps: [
-      {
-        name: STEP_READ,
-        run: () => readPaper(supabase, job.paper_id, job.arxiv_id),
-      },
-      {
-        name: STEP_NOTIFY,
-        run: () => sendPaperReport(supabase, job.paper_id),
-      },
-    ],
+    steps:
+      kind === "rescore"
+        ? [scoreStep]
+        : [
+            {
+              name: STEP_READ,
+              run: () => readPaper(supabase, job.paper_id, job.arxiv_id),
+            },
+            scoreStep,
+            {
+              name: STEP_NOTIFY,
+              run: () => sendPaperReport(supabase, job.paper_id),
+            },
+          ],
     recordStepCompleted: (_step, allCompleted) =>
       recordCompletedSteps(supabase, job, allCompleted),
   });
@@ -270,7 +296,14 @@ async function processClaimedJob(
     } else {
       ownedJob = await settleJob(supabase, job, {
         jobStatus: "failed",
-        ...(readFailed ? { paperStatus: "failed" as const } : {}),
+        ...(readFailed
+          ? {
+              paperStatus:
+                stepsResult.error instanceof PaperRefusedError
+                  ? ("refused" as const)
+                  : ("failed" as const),
+            }
+          : {}),
         error: message,
       });
       outcome = {
@@ -317,7 +350,7 @@ async function processClaimedJob(
       action: "paper_processing_job_completed",
       resourceType: "paper_processing_job",
       resourceId: job.job_id,
-      metadata: { ...auditMetadata, steps: stepsResult.ran },
+      metadata: { ...auditMetadata, kind, steps: stepsResult.ran },
     });
   }
 
@@ -341,6 +374,14 @@ export async function runPaperWorker(
   { source, startedAtMs, maxDurationSeconds }: PaperWorkerOptions,
 ) {
   try {
+    // Titles should not have to wait for the papers to be read. A failed
+    // lookup is only a delay: the next run asks again.
+    await fillMissingPaperMetadata(supabase).catch((error: unknown) => {
+      console.warn("Paper titles could not be loaded from arXiv", {
+        error: getErrorMessage(error, "Unknown error."),
+      });
+    });
+
     const results = await runWorkerLoop({
       deadlineMs:
         startedAtMs + maxDurationSeconds * 1000 - INVOCATION_MARGIN_MS,

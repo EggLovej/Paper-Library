@@ -150,6 +150,24 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
   const unauthenticatedActivity = await fetch(`${server.baseUrl}/api/activity`);
   assert.equal(unauthenticatedActivity.status, 401);
 
+  // The interest profile is private in both directions.
+  const unauthenticatedProfile = await fetch(`${server.baseUrl}/api/profile`);
+  assert.equal(unauthenticatedProfile.status, 401);
+
+  const unauthenticatedProfileSave = await fetch(`${server.baseUrl}/api/profile`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: server.baseUrl,
+    },
+    body: JSON.stringify({ statement: "I follow retrieval." }),
+  });
+  assert.equal(unauthenticatedProfileSave.status, 401);
+
+  const profilePage = await fetch(`${server.baseUrl}/profile`);
+  assert.equal(profilePage.status, 200);
+  assert.match(await profilePage.text(), /Unlock curator mode/);
+
   const badLogin = await fetch(`${server.baseUrl}/api/auth/login`, {
     method: "POST",
     headers: {
@@ -197,6 +215,29 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     (await authenticatedProjects.json()).error,
     /Supabase is not configured/i,
   );
+
+  const emptyProfile = await fetch(`${server.baseUrl}/api/profile`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      Origin: server.baseUrl,
+    },
+    body: JSON.stringify({ statement: "   " }),
+  });
+  assert.equal(emptyProfile.status, 400);
+
+  const savedProfile = await fetch(`${server.baseUrl}/api/profile`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: cookie,
+      Origin: server.baseUrl,
+    },
+    body: JSON.stringify({ statement: "I follow retrieval." }),
+  });
+  assert.equal(savedProfile.status, 500);
+  assert.match((await savedProfile.json()).error, /Supabase is not configured/i);
 
   const resendReport = await fetch(
     `${server.baseUrl}/api/papers/test-paper/report-email/resend`,
