@@ -2,7 +2,7 @@
 
 Sort papers before they rot in your inbox.
 
-ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, summarizes them with Gemini, sends one email report per paper, and keeps the whole triage loop visible in a clean ops view.
+ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, has a model read each one, sends one email report per paper, and keeps the whole triage loop visible in a clean ops view.
 
 ![ArXiv Sieve screenshot](public/screenshot.webp)
 
@@ -13,7 +13,9 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Marks successfully ingested Gmail threads processed, with an opt-in read toggle.
 - Resolves Scholar Inbox links without leaking private `sha_key` values.
 - Queues papers in Supabase and processes ready jobs with retry/backoff.
-- Summarizes papers with Gemini: overview, contributions, prior-work delta, and project ideas.
+- Reads each paper with Claude and writes a brief: the result, the claims with their evidence and where to check it, the method, reasons for doubt, what is new, and what to read in ten minutes.
+- Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this.
+- Still supports the earlier Gemini summaries (overview, contributions, prior-work delta, project ideas) behind a setting.
 - Sends one Resend report email per paper with signed verdict links.
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
 - Lets the curator rate papers, save project ideas, delete/reprocess/retry papers, and resend failed report emails.
@@ -26,7 +28,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 
 - Next.js App Router
 - Supabase Postgres
-- Gemini via `@google/genai`
+- Claude via `@anthropic-ai/sdk` (Gemini via `@google/genai` for the earlier summaries)
 - Resend for report emails
 - Vercel for hosting
 - Google Apps Script for Gmail polling
@@ -59,6 +61,7 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - signed email verdict buttons use `EMAIL_ACTION_SECRET`
 - the local Chrome extension uses `EXTENSION_API_SECRET`
 - `CRON_SECRET` opens `/api/jobs/process` to the scheduled callers (see Processing)
+- `ANALYSIS_PROVIDER` chooses who reads the papers, and `ANTHROPIC_API_KEY` is needed when it is `claude` (see Reading)
 - `APP_BASE_URL` must be the deployed URL in production so email links point to the right app
 - Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
 
@@ -66,9 +69,9 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 
 A paper is read as soon as it is added: the routes that accept papers (the app,
 the extension, the Gmail ingest) answer first and then work through the queue in
-the same invocation. A job runs its steps in order (read the paper, send the
-report) and records each finished step, so a later attempt continues where the
-earlier one stopped and never reads the same paper twice.
+the same invocation. A job runs its steps in order (read the paper, judge its
+relevance, send the report) and records each finished step, so a later attempt
+continues where the earlier one stopped and never reads the same paper twice.
 
 Two schedules catch what that leaves behind, such as a retry that comes due an
 hour later or a worker that was cut off:
@@ -87,6 +90,51 @@ hour later or a worker that was cut off:
 
 `/api/jobs/process` answers `202` at once and does the work after the response.
 
+## Reading
+
+With `ANALYSIS_PROVIDER=claude` a paper gets two results from two separate
+model calls:
+
+- **The brief** says what the paper shows and how well it shows it. The model
+  gets the PDF and nothing about you, so the brief is the same for every reader
+  and is shown to visitors.
+- **The relevance note** says how much of your attention the paper deserves:
+  read, skim or skip, a score from 1 to 5 for ordering, and one sentence of
+  reasoning. The model gets your interest profile, the brief, and a shortlist of
+  library papers that look related. Only the curator sees the note.
+
+The interest profile is a text you write under **Interest profile** in curator
+mode. It is stored in the database (`app_settings`), never in the repository.
+Saving a changed profile judges every paper that still waits for a verdict
+again. That takes a few seconds per paper and reads no PDF a second time.
+
+Title, authors and abstract come from the arXiv API, not from the model.
+
+If the model declines to read a paper, the paper ends as `refused`. That state
+is final: the queue does not try again.
+
+Every model call is recorded in `paper_generation_runs` with its duration and
+token counts. A read costs roughly 15 to 60 cents depending on the length of the
+paper, a relevance note about 2 cents.
+
+### Papers read before briefs existed
+
+`scripts/backfill-briefs.mjs` reads them through the Message Batches API, at
+half the price of a live read. Put `NEXT_PUBLIC_SUPABASE_URL`,
+`SUPABASE_SERVICE_ROLE_KEY` and `ANTHROPIC_API_KEY` of the library to work on
+into an env file that is not committed (`.env*` is ignored), then:
+
+```bash
+node --experimental-strip-types --env-file=.env.backfill scripts/backfill-briefs.mjs plan
+node --experimental-strip-types --env-file=.env.backfill scripts/backfill-briefs.mjs submit --limit 5
+node --experimental-strip-types --env-file=.env.backfill scripts/backfill-briefs.mjs collect
+```
+
+`plan` lists the papers and the estimated cost and changes nothing. `submit`
+sends them and remembers the batches in `.backfill/`. `collect` stores the
+finished briefs and queues the papers without a verdict for a relevance note. No
+email is sent for backfilled papers.
+
 ## Database
 
 The schema lives in `supabase/migrations/` (see `supabase/README.md` for the workflow). It defines:
@@ -95,6 +143,9 @@ The schema lives in `supabase/migrations/` (see `supabase/README.md` for the wor
 - `paper_processing_jobs`
 - `gmail_ingested_messages`
 - `saved_project_ideas`
+- `paper_generation_runs`, one row per model call
+- `app_settings`, which holds the interest profile
+- `papers_public`, a view with the columns a visitor may see
 - login rate-limit/audit tables
 - `admin_audit_events`, currently used as the append-only activity log
 
