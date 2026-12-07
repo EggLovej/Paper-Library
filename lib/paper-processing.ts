@@ -2,7 +2,17 @@ import { GoogleGenAI } from "@google/genai";
 
 import { logSystemAuditEvent } from "./auth/audit";
 import { sendPaperReportEmail } from "./email/paper-report";
+import {
+  ExternalRequestError,
+  fetchExternalResource,
+  invalidExternalResponseError,
+} from "./external-request";
 import { formatModelName } from "./model-names";
+import {
+  classifyPaperProcessingError,
+  PermanentPaperProcessingError,
+  RetryablePaperProcessingError,
+} from "./paper-processing-errors";
 import type { SupabaseServerClient } from "./supabase/server";
 
 type PaperSummary = {
@@ -22,6 +32,9 @@ type PaperSummary = {
 };
 
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const ARXIV_PDF_TIMEOUT_MS = 30_000;
+const ARXIV_PDF_MAX_BYTES = 40 * 1024 * 1024;
+const GEMINI_TIMEOUT_MS = 180_000;
 
 export function getGeminiApiKey() {
   return (
@@ -38,7 +51,10 @@ export function getGeminiModel() {
 
 function parseJsonResponse(text?: string) {
   if (!text) {
-    throw new Error("Gemini returned an empty response.");
+    throw invalidExternalResponseError(
+      "gemini",
+      "Gemini returned an empty response.",
+    );
   }
 
   const cleanedText = text
@@ -48,25 +64,68 @@ function parseJsonResponse(text?: string) {
     .replace(/```$/i, "")
     .trim();
 
-  return JSON.parse(cleanedText) as PaperSummary;
+  try {
+    return JSON.parse(cleanedText) as PaperSummary;
+  } catch {
+    throw invalidExternalResponseError(
+      "gemini",
+      "Gemini returned malformed summary data.",
+    );
+  }
+}
+
+// The SDK reports a dropped connection as a bare "fetch failed" and a missed
+// deadline as an abort. Errors that carry an HTTP status already explain
+// themselves and are passed through.
+function describeGeminiFailure(error: unknown) {
+  if (typeof (error as { status?: unknown } | null)?.status === "number") {
+    return error;
+  }
+
+  const timedOut =
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError");
+
+  return new ExternalRequestError({
+    service: "gemini",
+    code: timedOut ? "UPSTREAM_TIMEOUT" : "UPSTREAM_NETWORK_ERROR",
+    message: timedOut
+      ? "Gemini request timed out."
+      : "Gemini could not be reached.",
+    retryable: true,
+  });
 }
 
 async function summarizePaper(arxivId: string) {
   const apiKey = getGeminiApiKey();
 
   if (!apiKey) {
-    throw new Error(
+    // Retrying cannot supply a missing key.
+    throw new PermanentPaperProcessingError(
       "Gemini is not configured. Add GEMINI_API_KEY to .env.local.",
     );
   }
 
-  const pdfResponse = await fetch(`https://arxiv.org/pdf/${arxivId}`);
+  const { response: pdfResponse, body: pdfBytes } = await fetchExternalResource(
+    `https://arxiv.org/pdf/${arxivId}`,
+    { headers: { Accept: "application/pdf" } },
+    {
+      service: "arxiv",
+      timeoutMs: ARXIV_PDF_TIMEOUT_MS,
+      maxBytes: ARXIV_PDF_MAX_BYTES,
+    },
+  );
+  const pdfContentType = pdfResponse.headers.get("content-type") ?? "";
 
-  if (!pdfResponse.ok) {
-    throw new Error(`Could not fetch arXiv PDF (${pdfResponse.status}).`);
+  if (!pdfContentType.toLowerCase().startsWith("application/pdf")) {
+    // arXiv answers 200 with an HTML notice while a new paper's PDF is still
+    // being generated, so this is worth another attempt.
+    throw new RetryablePaperProcessingError(
+      "arXiv did not return a PDF for this paper yet.",
+    );
   }
 
-  const pdfBuffer = Buffer.from(await pdfResponse.arrayBuffer());
+  const pdfBuffer = Buffer.from(pdfBytes);
   const ai = new GoogleGenAI({ apiKey });
   const model = getGeminiModel();
 
@@ -91,6 +150,10 @@ async function summarizePaper(arxivId: string) {
       },
     ],
     config: {
+      // Without a deadline a stalled request would hold the job until the
+      // whole function is killed.
+      abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      httpOptions: { timeout: GEMINI_TIMEOUT_MS },
       responseMimeType: "application/json",
       responseJsonSchema: {
         type: "object",
@@ -134,6 +197,8 @@ async function summarizePaper(arxivId: string) {
         ],
       },
     },
+  }).catch((error: unknown) => {
+    throw describeGeminiFailure(error);
   });
 
   return {
@@ -262,10 +327,11 @@ export async function processPaper(
       });
     }
 
-    return { status: "completed", summary };
+    return { status: "completed" as const, summary };
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unknown processing error.";
+    // `retryable` tells the queue whether another attempt can help (outage,
+    // rate limit) or not (missing PDF, rejected request).
+    const { message, retryable } = classifyPaperProcessingError(error);
 
     await supabase
       .from("papers")
@@ -275,6 +341,6 @@ export async function processPaper(
       })
       .eq("id", paperId);
 
-    return { status: "failed", error: message };
+    return { status: "failed" as const, error: message, retryable };
   }
 }
