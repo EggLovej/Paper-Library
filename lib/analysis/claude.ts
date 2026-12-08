@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 
@@ -37,6 +37,16 @@ const SCORE_TIMEOUT_MS = 45_000;
 // Thinking counts toward the limit, so both leave room well beyond the answer.
 const READ_MAX_TOKENS = 24_000;
 const SCORE_MAX_TOKENS = 6_000;
+
+// Claude takes a PDF inside a request only up to 32 MB once it is encoded,
+// which is 24 MB of PDF. A PDF near that size or above it is uploaded first,
+// and the request points to the upload.
+const INLINE_PDF_MAX_BYTES = 20 * 1024 * 1024;
+const UPLOAD_TIMEOUT_MS = 40_000;
+const DELETE_TIMEOUT_MS = 10_000;
+// An upload is deleted after its read. Should that fail, it expires after this
+// long, which is the shortest time Claude allows.
+const UPLOAD_LIFETIME_SECONDS = 3_600;
 
 // US dollars per million tokens. Used for the cost shown next to a run; the
 // invoice is what counts.
@@ -316,7 +326,73 @@ type ReadPaperDetails = {
   knownTags?: readonly string[];
 };
 
-type ReadPaperInput = ReadPaperDetails & { pdf: Uint8Array };
+// The paper itself: its PDF, or a PDF that was uploaded to Claude before.
+type PaperDocument = { pdf: Uint8Array } | { fileId: string };
+
+type ReadPaperInput = ReadPaperDetails & PaperDocument;
+
+type UploadOptions = {
+  client?: Anthropic;
+  // How long the upload lasts if nothing deletes it.
+  lifetimeSeconds?: number;
+};
+
+export function needsUpload(pdf: Uint8Array) {
+  return pdf.byteLength > INLINE_PDF_MAX_BYTES;
+}
+
+// Puts a PDF into Claude's file storage and returns the id to read it by.
+export async function uploadPaperPdf(
+  pdf: Uint8Array,
+  arxivId: string,
+  options: UploadOptions = {},
+) {
+  const client = options.client ?? getClient();
+
+  const uploaded = await runExternalOperation(
+    "anthropic",
+    { timeoutMs: UPLOAD_TIMEOUT_MS },
+    async (signal) => {
+      try {
+        return await client.files.upload(
+          {
+            file: await toFile(pdf, `${arxivId}.pdf`, {
+              type: "application/pdf",
+            }),
+            expires_in_seconds:
+              options.lifetimeSeconds ?? UPLOAD_LIFETIME_SECONDS,
+          },
+          { signal },
+        );
+      } catch (error) {
+        throw describeClaudeFailure(error);
+      }
+    },
+  );
+
+  return uploaded.id;
+}
+
+// Says whether the upload is gone. It never fails: an upload that could not be
+// deleted expires on its own.
+export async function deleteUploadedPdf(
+  fileId: string,
+  options: Pick<UploadOptions, "client"> = {},
+) {
+  try {
+    const client = options.client ?? getClient();
+
+    await runExternalOperation(
+      "anthropic",
+      { timeoutMs: DELETE_TIMEOUT_MS },
+      (signal) => client.files.delete(fileId, undefined, { signal }),
+    );
+
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function describeRead(input: ReadPaperDetails) {
   const instruction = buildReadInstruction(input);
@@ -340,11 +416,14 @@ function buildReadRequest(input: ReadPaperInput): CallRequest<typeof BriefSchema
     content: [
       {
         type: "document",
-        source: {
-          type: "base64",
-          media_type: "application/pdf",
-          data: Buffer.from(input.pdf).toString("base64"),
-        },
+        source:
+          "fileId" in input
+            ? { type: "file", file_id: input.fileId }
+            : {
+                type: "base64",
+                media_type: "application/pdf",
+                data: Buffer.from(input.pdf).toString("base64"),
+              },
       },
       { type: "text", text: instruction },
     ],
@@ -364,16 +443,40 @@ function tidyBrief(
 // First call: the PDF in, a neutral brief out. It knows nothing about the
 // reader, so the result can be shown publicly.
 export async function readPaperWithClaude(
-  input: ReadPaperInput,
+  input: ReadPaperDetails & { pdf: Uint8Array },
   options: CallOptions = {},
 ): Promise<AnalysisResult<Brief>> {
-  return tidyBrief(
-    await runStructuredCall(buildReadRequest(input), READ_TIMEOUT_MS, options),
-  );
+  if (!needsUpload(input.pdf)) {
+    return tidyBrief(
+      await runStructuredCall(buildReadRequest(input), READ_TIMEOUT_MS, options),
+    );
+  }
+
+  const { pdf, ...details } = input;
+  const startedAt = Date.now();
+  const fileId = await uploadPaperPdf(pdf, input.arxivId, {
+    client: options.client,
+  });
+
+  try {
+    return tidyBrief(
+      await runStructuredCall(
+        buildReadRequest({ ...details, fileId }),
+        // The upload comes out of the read's time, so that the job still fits
+        // into one invocation.
+        READ_TIMEOUT_MS - (Date.now() - startedAt),
+        options,
+      ),
+    );
+  } finally {
+    await deleteUploadedPdf(fileId, { client: options.client });
+  }
 }
 
 // The same read for many papers at once through the Batches API: the request
-// to put into a batch, and what to make of the message that comes back.
+// to put into a batch, and what to make of the message that comes back. A PDF
+// that needs an upload has to be uploaded by the caller, and deleted once the
+// batch has ended.
 export function buildReadBatchParams(
   input: ReadPaperInput,
   model = getClaudeModel(),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildReadBatchParams,
   estimateCostUsd,
   readPaperWithClaude,
   scorePaperWithClaude,
@@ -71,12 +72,32 @@ const usage = {
 };
 
 // Stands in for the SDK client: returns one prepared message and keeps the
-// request it was given.
-function createFakeClient(message) {
+// request it was given, and every upload and deletion.
+function createFakeClient(message, { deleteFails = false } = {}) {
   const requests = [];
+  const uploads = [];
+  const deleted = [];
 
   return {
     requests,
+    uploads,
+    deleted,
+    files: {
+      async upload(params) {
+        uploads.push(params);
+
+        return { id: `file_${uploads.length}` };
+      },
+      async delete(fileId) {
+        if (deleteFails) {
+          throw new Error("The file storage did not answer.");
+        }
+
+        deleted.push(fileId);
+
+        return { id: fileId };
+      },
+    },
     messages: {
       stream(params) {
         requests.push(params);
@@ -376,6 +397,91 @@ test("a read sends the PDF first and returns a tidy brief with its cost data", a
   assert.equal(request.output_config.effort, "high");
   assert.equal(request.output_config.format.type, "json_schema");
   assert.equal(request.thinking, undefined);
+  assert.equal(client.uploads.length, 0);
+});
+
+// One byte more than a request may carry.
+function createLargePdf() {
+  const pdf = new Uint8Array(20 * 1024 * 1024 + 1);
+
+  pdf.set([37, 80, 68, 70]);
+
+  return pdf;
+}
+
+const completedRead = {
+  stop_reason: "end_turn",
+  content: [{ type: "text", text: JSON.stringify(createBrief()) }],
+};
+
+test("a PDF too large for a request is uploaded, read from there and deleted", async () => {
+  const client = createFakeClient(completedRead);
+  const pdf = createLargePdf();
+
+  const result = await readPaperWithClaude(
+    { pdf, arxivId: "2612.00001", title: "Nested adapters" },
+    { client },
+  );
+
+  assert.equal(result.status, "completed");
+
+  const [upload] = client.uploads;
+
+  assert.equal(client.uploads.length, 1);
+  assert.equal(upload.file.name, "2612.00001.pdf");
+  assert.equal(upload.file.type, "application/pdf");
+  assert.equal(upload.file.size, pdf.byteLength);
+  assert.equal(upload.expires_in_seconds, 3_600);
+
+  const [document, instruction] = client.requests[0].messages[0].content;
+
+  assert.deepEqual(document, {
+    type: "document",
+    source: { type: "file", file_id: "file_1" },
+  });
+  assert.match(instruction.text, /Nested adapters/);
+  assert.deepEqual(client.deleted, ["file_1"]);
+});
+
+test("the upload is deleted when the read fails, and a failed deletion does not hide the read", async () => {
+  const failing = createFakeClient(new Error("The stream broke."));
+
+  await assert.rejects(
+    readPaperWithClaude(
+      { pdf: createLargePdf(), arxivId: "2612.00001" },
+      { client: failing },
+    ),
+    ExternalRequestError,
+  );
+  assert.deepEqual(failing.deleted, ["file_1"]);
+
+  const stuck = createFakeClient(completedRead, { deleteFails: true });
+  const result = await readPaperWithClaude(
+    { pdf: createLargePdf(), arxivId: "2612.00001" },
+    { client: stuck },
+  );
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(stuck.deleted, []);
+});
+
+test("a batch request carries the PDF or points to its upload", () => {
+  const inline = buildReadBatchParams(
+    { pdf: new Uint8Array([37, 80, 68, 70]), arxivId: "2612.00001" },
+    "claude-opus-5-5",
+  );
+  const uploaded = buildReadBatchParams(
+    { fileId: "file_abc", arxivId: "2612.00001" },
+    "claude-opus-5-5",
+  );
+
+  assert.equal(inline.messages[0].content[0].source.data, "JVBERg==");
+  assert.deepEqual(uploaded.messages[0].content[0].source, {
+    type: "file",
+    file_id: "file_abc",
+  });
+  assert.deepEqual(uploaded.messages[0].content[1], inline.messages[0].content[1]);
+  assert.deepEqual(uploaded.output_config, inline.output_config);
 });
 
 test("a refusal is reported as one and not as a broken answer", async () => {
