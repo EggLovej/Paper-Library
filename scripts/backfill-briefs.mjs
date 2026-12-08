@@ -1,4 +1,6 @@
-// Gives the papers that were read before briefs existed a brief of their own.
+// Gives the papers that were read before briefs existed a brief of their own,
+// and the briefs from before the plain-English versions and the projects
+// existed a new one.
 // The reads go through the Message Batches API, which costs half as much as a
 // live read and usually finishes within the hour.
 //
@@ -104,14 +106,15 @@ function toCustomId(arxivId) {
   return `arxiv_${arxivId.replace(/[^a-zA-Z0-9]/g, "_")}`;
 }
 
-// Papers that were read by the earlier model and have no brief yet, leaving
-// out those already sitting in a batch that has not been collected.
+// Papers that have no brief yet, or one from before the plain-English versions
+// and the projects existed, leaving out those already sitting in a batch that
+// has not been collected.
 async function loadPapersToRead(supabase, state) {
   const { data, error } = await supabase
     .from("papers")
     .select("id, arxiv_id, title, authors, rating")
     .eq("processing_status", "completed")
-    .is("brief", null)
+    .or("brief.is.null,brief->>tldr_plain.is.null")
     .order("created_at", { ascending: false });
 
   if (error) {

@@ -19,7 +19,7 @@ import {
   type LibraryPaper,
 } from "./analysis/related";
 import { recordAnalysisRun } from "./analysis/runs";
-import { BriefSchema, type Brief } from "./analysis/schema";
+import { StoredBriefSchema, type Brief } from "./analysis/schema";
 import { fetchArxivMetadata } from "./arxiv-metadata";
 import { downloadArxivPdf } from "./arxiv-pdf";
 import { logSystemAuditEvent } from "./auth/audit";
@@ -146,7 +146,7 @@ async function loadKnownTags(supabase: SupabaseServerClient) {
 }
 
 function parseBrief(value: unknown): Brief | null {
-  const parsed = BriefSchema.safeParse(value);
+  const parsed = StoredBriefSchema.safeParse(value);
 
   return parsed.success ? parsed.data : null;
 }
@@ -298,6 +298,16 @@ async function loadLibrary(
 // judging whichever model wrote the brief. Papers without a brief, a library
 // without a profile, and a paper whose relevance is already up to date are
 // left as they are.
+function hasPlainReason(relevance: unknown) {
+  return (
+    typeof relevance === "object" &&
+    relevance !== null &&
+    "reason_plain" in relevance &&
+    typeof relevance.reason_plain === "string" &&
+    relevance.reason_plain.length > 0
+  );
+}
+
 export async function scorePaper(
   supabase: SupabaseServerClient,
   paperId: string,
@@ -309,7 +319,7 @@ export async function scorePaper(
   const { data: paper, error: loadError } = await supabase
     .from("papers")
     .select(
-      "id, arxiv_id, title, authors, brief, relevance_label, relevance_profile_version",
+      "id, arxiv_id, title, authors, brief, relevance, relevance_label, relevance_profile_version",
     )
     .eq("id", paperId)
     .maybeSingle();
@@ -331,10 +341,12 @@ export async function scorePaper(
   }
 
   // A new primary brief clears the relevance, and a changed profile raises
-  // the version, so a match here means there is nothing new to judge.
+  // the version, so a match here means there is nothing new to judge. A note
+  // from before the plain-English reason existed is written again.
   if (
     paper.relevance_label &&
-    paper.relevance_profile_version === profile.version
+    paper.relevance_profile_version === profile.version &&
+    hasPlainReason(paper.relevance)
   ) {
     return;
   }

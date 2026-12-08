@@ -252,8 +252,13 @@ export function filterPapers({
         paper.summary_contributions,
         paper.summary_prior_work_delta,
         paper.brief?.tldr,
+        paper.brief?.tldr_plain,
         paper.brief?.method,
         paper.brief?.novelty,
+        paper.brief?.novelty_plain,
+        ...(paper.brief?.projects ?? []).map(
+          (project) => `${project.title} ${project.idea}`,
+        ),
         ...(paper.tags ?? []),
         ...(paper.authors ?? []),
       ]

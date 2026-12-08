@@ -13,7 +13,12 @@ import {
   READ_SYSTEM_PROMPT,
   buildReadInstruction,
 } from "./prompts.ts";
-import { BriefSchema, normalizeBrief, type Brief } from "./schema.ts";
+import {
+  BriefSchema,
+  normalizeBrief,
+  type Brief,
+  type WrittenBrief,
+} from "./schema.ts";
 
 const GEMINI_TIMEOUT_MS = 180_000;
 
@@ -66,7 +71,7 @@ function getBriefJsonSchema() {
   return schema;
 }
 
-function parseBrief(text: string | undefined): Brief {
+function parseBrief(text: string | undefined): WrittenBrief {
   if (!text) {
     throw invalidExternalResponseError(
       "gemini",

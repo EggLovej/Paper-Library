@@ -37,6 +37,7 @@ import { useAdminSession } from "./use-admin-session";
 import { useSavedProjects } from "./use-saved-projects";
 import type {
   AnalysisModelOption,
+  ComplexityMode,
   DirectoryLayout,
   DirectorySort,
   Paper,
@@ -48,6 +49,28 @@ import type {
 } from "./types";
 
 const NO_MODELS: AnalysisModelOption[] = [];
+
+const COMPLEXITY_MODE_KEY = "arxiv-sieve:explanation-lens";
+
+function readStoredComplexityMode(): ComplexityMode {
+  try {
+    const stored = window.localStorage.getItem(COMPLEXITY_MODE_KEY);
+
+    return stored === "easy" || stored === "caveman" ? stored : "normal";
+  } catch {
+    // No window while the page is prepared on the server, and storage can be
+    // switched off in the browser.
+    return "normal";
+  }
+}
+
+function storeComplexityMode(mode: ComplexityMode) {
+  try {
+    window.localStorage.setItem(COMPLEXITY_MODE_KEY, mode);
+  } catch {
+    // The choice then lasts until the page is closed.
+  }
+}
 
 export function PaperLibraryClient() {
   const [url, setUrl] = useState("");
@@ -72,6 +95,11 @@ export function PaperLibraryClient() {
   } = useAdminSession();
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
   const [busyPaperIds, setBusyPaperIds] = useState<Set<string>>(new Set());
+  // Technical or plain English: chosen once, kept from paper to paper and
+  // across visits.
+  const [complexityMode, setComplexityMode] = useState<ComplexityMode>(
+    readStoredComplexityMode,
+  );
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isThemeChanging, setIsThemeChanging] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("inbox");
@@ -1033,6 +1061,11 @@ export function PaperLibraryClient() {
               hasPrevious={hasPreviousPaper}
               hasNext={hasNextPaper}
               titleByArxivId={titleByArxivId}
+              complexityMode={complexityMode}
+              onComplexityModeChange={(mode) => {
+                setComplexityMode(mode);
+                storeComplexityMode(mode);
+              }}
               onClose={() => setSelectedPaperId(null)}
               onPrevious={selectPreviousPaper}
               onNext={selectNextPaper}

@@ -13,8 +13,8 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Marks successfully ingested Gmail threads processed, with an opt-in read toggle.
 - Resolves Scholar Inbox links without leaking private `sha_key` values.
 - Queues papers in Supabase and processes ready jobs with retry/backoff.
-- Reads each paper with Claude and writes a brief: the result, the claims with their evidence and where to check it, the method, reasons for doubt, what is new, and what to read in ten minutes.
-- Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this.
+- Reads each paper with Claude and writes a brief in four sections: the verdict, a short summary, what the paper adds, and two projects worth trying. Each section also comes in plain English. A second tab holds the claims with their evidence, the method, reasons for doubt and what to read in ten minutes.
+- Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this verdict.
 - Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
 - Sends one Resend report email per paper with signed verdict links.
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
@@ -97,10 +97,29 @@ A paper gets two results from two separate model calls:
 - **The brief** says what the paper shows and how well it shows it. The model
   gets the PDF and nothing about you, so the brief is the same for every reader
   and is shown to visitors.
-- **The relevance note** says how much of your attention the paper deserves:
-  read, skim or skip, a score from 1 to 5 for ordering, and one sentence of
-  reasoning. The model gets your interest profile, the brief, and a shortlist of
-  library papers that look related. Only the curator sees the note.
+- **The relevance note** is the verdict: read, skim or skip, a score from 1 to 5
+  for ordering, and the reason. The model gets your interest profile, the brief,
+  and a shortlist of library papers that look related. Only the curator sees
+  the note.
+
+An open paper shows them on two tabs:
+
+- **Brief** has four sections: the verdict, a short summary, what the paper
+  adds to research, and two projects worth trying. The projects are the two
+  with the most gain (scientific contribution, fun or practical use) for the
+  least cost (time and money), each with an estimate of both. They are written
+  without knowing who reads them, like the rest of the brief, and the curator
+  can save one to the project list.
+- **Closer look** has what stands behind the summary: the claims with their
+  evidence and where to check it in the PDF, the method, reasons for doubt, what
+  to read in ten minutes, and the links printed in the paper.
+
+**Explanation lens** switches the Brief tab between **Technical** and **Plain
+English**. The plain version says the same thing with every specialist term
+explained or replaced. It is written in the same model call, so switching costs
+nothing, and the browser remembers the choice. Closer look is technical only.
+Briefs written before the plain versions and the projects existed show the
+technical text until the paper is analysed again.
 
 The interest profile is a text you write under **Interest profile** in curator
 mode. It is stored in the database (`app_settings`), never in the repository.
@@ -140,7 +159,8 @@ model is selectable when its API key is set.
 ### Papers read before briefs existed
 
 `scripts/backfill-briefs.mjs` reads them through the Message Batches API, at
-half the price of a live read. Put `NEXT_PUBLIC_SUPABASE_URL`,
+half the price of a live read. It also picks up papers whose brief has no
+plain-English versions and no projects yet. Put `NEXT_PUBLIC_SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY` and `ANTHROPIC_API_KEY` of the library to work on
 into an env file that is not committed (`.env*` is ignored), then:
 
@@ -152,8 +172,8 @@ node --experimental-strip-types --env-file=.env.backfill scripts/backfill-briefs
 
 `plan` lists the papers and the estimated cost and changes nothing. `submit`
 sends them and remembers the batches in `.backfill/`. `collect` stores the
-finished briefs and queues the papers without a verdict for a relevance note. No
-email is sent for backfilled papers.
+finished briefs and queues the papers you have not rated yet for a relevance
+note. No email is sent for backfilled papers.
 
 ## Database
 

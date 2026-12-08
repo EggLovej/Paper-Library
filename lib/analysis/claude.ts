@@ -24,6 +24,7 @@ import {
   normalizeBrief,
   normalizeRelevance,
   type Brief,
+  type WrittenBrief,
   type Relevance,
 } from "./schema.ts";
 
@@ -352,7 +353,9 @@ function buildReadRequest(input: ReadPaperInput): CallRequest<typeof BriefSchema
   };
 }
 
-function tidyBrief(result: AnalysisResult<Brief>): AnalysisResult<Brief> {
+function tidyBrief(
+  result: AnalysisResult<WrittenBrief>,
+): AnalysisResult<WrittenBrief> {
   return result.status === "completed"
     ? { ...result, output: normalizeBrief(result.output) }
     : result;
