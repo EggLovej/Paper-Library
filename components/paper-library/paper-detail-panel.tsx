@@ -15,7 +15,7 @@ import {
   getRatingClasses,
   isActivePaper,
 } from "./paper-ui";
-import { PaperBrief } from "./paper-brief";
+import { PaperBrief, PaperCloserLook } from "./paper-brief";
 import { RatingPicker } from "./rating-picker";
 import { StatusPill } from "./status-pill";
 import type {
@@ -27,6 +27,7 @@ import type {
 
 type DossierTab =
   | "brief"
+  | "closer"
   | "digest"
   | "contributions"
   | "prior"
@@ -54,11 +55,17 @@ type PaperDetailPanelProps = {
   hasPrevious: boolean;
   hasNext: boolean;
   titleByArxivId: Map<string, string>;
+  // Technical or plain English. Kept by the library, so it stays the same
+  // from one paper to the next.
+  complexityMode: ComplexityMode;
+  onComplexityModeChange: (mode: ComplexityMode) => void;
 };
 
-// A brief has one tab; the summaries from before briefs existed have four.
+// A brief shows what to know first and, on a second tab, the evidence behind
+// it. The summaries from before briefs existed have four tabs.
 const BRIEF_TABS: Array<{ value: DossierTab; label: string }> = [
   { value: "brief", label: "Brief" },
+  { value: "closer", label: "Closer look" },
   { value: "abstract", label: "Abstract" },
   { value: "details", label: "Details" },
 ];
@@ -90,6 +97,8 @@ export function PaperDetailPanel({
   hasPrevious,
   hasNext,
   titleByArxivId,
+  complexityMode,
+  onComplexityModeChange,
 }: PaperDetailPanelProps) {
   const title = getPaperTitle(paper);
   const source =
@@ -127,8 +136,20 @@ export function PaperDetailPanel({
     isAdmin && paper.processing_status === "completed" && paper.processing_error
       ? paper.processing_error
       : null;
-  const [complexityMode, setComplexityMode] =
-    useState<ComplexityMode>("normal");
+  // A brief comes in two versions, the earlier summaries in three.
+  const lensOptions =
+    activeView?.kind === "summary"
+      ? COMPLEXITY_OPTIONS
+      : COMPLEXITY_OPTIONS.filter((option) => option.value !== "caveman");
+  const activeLens = lensOptions.some(
+    (option) => option.value === complexityMode,
+  )
+    ? complexityMode
+    : "easy";
+  const savedProjectIdeaTexts = useMemo(
+    () => new Set(savedProjectIdeas.map((project) => project.idea_text)),
+    [savedProjectIdeas],
+  );
 
   const tabContent = useMemo(() => {
     return {
@@ -136,22 +157,22 @@ export function PaperDetailPanel({
         normal: paper.summary_overview,
         easy: paper.summary_overview_easy,
         caveman: paper.summary_overview_caveman,
-        mode: complexityMode,
+        mode: activeLens,
       }),
       contributions: getComplexityValue({
         normal: paper.summary_contributions,
         easy: paper.summary_contributions_easy,
         caveman: paper.summary_contributions_caveman,
-        mode: complexityMode,
+        mode: activeLens,
       }),
       prior: getComplexityValue({
         normal: paper.summary_prior_work_delta,
         easy: paper.summary_prior_work_delta_easy,
         caveman: paper.summary_prior_work_delta_caveman,
-        mode: complexityMode,
+        mode: activeLens,
       }),
     };
-  }, [complexityMode, paper]);
+  }, [activeLens, paper]);
 
   return (
     <div
@@ -363,19 +384,25 @@ export function PaperDetailPanel({
                 </div>
               ) : null}
 
-              {activeView?.kind === "summary" ? (
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {activeView &&
+              (activeView.kind === "summary" || activeTab === "brief") ? (
+                <div
+                  role="group"
+                  aria-label="Explanation lens"
+                  className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                >
                   <span className="text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)]">
                     Explanation lens
                   </span>
                   <div className="inline-flex w-fit rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface-2)] p-1">
-                    {COMPLEXITY_OPTIONS.map((option) => (
+                    {lensOptions.map((option) => (
                       <button
                         key={option.value}
                         type="button"
-                        onClick={() => setComplexityMode(option.value)}
+                        aria-pressed={activeLens === option.value}
+                        onClick={() => onComplexityModeChange(option.value)}
                         className={`min-h-8 rounded-md px-3 text-sm font-medium transition ${
-                          complexityMode === option.value
+                          activeLens === option.value
                             ? "bg-[var(--desk-surface)] text-[var(--desk-ink)] shadow-sm"
                             : "text-[var(--desk-muted)] hover:bg-[var(--desk-surface)]/70"
                         }`}
@@ -390,7 +417,11 @@ export function PaperDetailPanel({
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+        <div
+          // A new tab starts at its top, not where the last one was left.
+          key={activeTab}
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-6"
+        >
           <div className="mx-auto max-w-4xl">
             {failedAnalysisNote ? (
               <p
@@ -408,11 +439,16 @@ export function PaperDetailPanel({
             {activeTab === "brief" ? (
               activeView?.kind === "brief" ? (
                 <PaperBrief
-                  // The owner's relevance note is about the paper, so it
-                  // stays in place whichever model's brief is shown.
+                  // The owner's verdict is about the paper, so it stays in
+                  // place whichever model's brief is shown.
                   brief={activeView.brief}
                   relevance={isAdmin ? paper.relevance : null}
                   titleByArxivId={titleByArxivId}
+                  plain={activeLens !== "normal"}
+                  isAdmin={isAdmin}
+                  savedProjectIdeaTexts={savedProjectIdeaTexts}
+                  busyProjectIdeaTexts={busyProjectIdeaTexts}
+                  onSaveProjectIdea={onSaveProjectIdea}
                 />
               ) : (
                 <ReadingSection
@@ -426,6 +462,9 @@ export function PaperDetailPanel({
                   }
                 />
               )
+            ) : null}
+            {activeTab === "closer" && activeView?.kind === "brief" ? (
+              <PaperCloserLook brief={activeView.brief} />
             ) : null}
             {activeTab === "digest" ? (
               <ReadingSection title="Digest" value={tabContent.digest} />

@@ -17,18 +17,25 @@ export const PAPER_TYPES = [
 export const LINK_KINDS = ["code", "data", "models", "project", "other"] as const;
 
 const MAX_CLAIMS = 4;
+const MAX_PROJECTS = 2;
 const MAX_CAVEATS = 4;
 const MAX_TAGS = 5;
 const MAX_LINKS = 6;
 const MAX_RELATED = 3;
 
 // What the paper says and how well it shows it. Written without knowing who
-// reads it, so it can be shown to anyone.
+// reads it, so it can be shown to anyone. Three parts come in a second,
+// plain-English version for a reader who does not know the paper's vocabulary.
 export const BriefSchema = z.object({
   tldr: z
     .string()
     .describe(
       "The main result in one or two sentences, at most 45 words, with the headline number where there is one. State what was found, not what the paper is about. Doubts go into the caveats, not here.",
+    ),
+  tldr_plain: z
+    .string()
+    .describe(
+      "The plain-English version of the tldr, in two to four sentences of at most 90 words together: what the paper is about, what was found, and why that matters, with every specialist term explained or replaced.",
     ),
   paper_type: z
     .enum(PAPER_TYPES)
@@ -67,7 +74,43 @@ export const BriefSchema = z.object({
   novelty: z
     .string()
     .describe(
-      "What is new compared with prior work, in one to three sentences of at most 60 words together. Name the closest earlier methods or papers and state the difference.",
+      "What the paper adds to research: the new idea, method or finding compared with prior work, in one to three sentences of at most 60 words together. Name the closest earlier methods or papers and state the difference.",
+    ),
+  novelty_plain: z
+    .string()
+    .describe(
+      "The plain-English version of the novelty, in two to four sentences of at most 90 words together: how this was done before, what this paper does differently, and what that makes possible.",
+    ),
+  projects: z
+    .array(
+      z.object({
+        title: z
+          .string()
+          .describe("A name for the project, at most eight words."),
+        idea: z
+          .string()
+          .describe(
+            "What to build or test, in one or two sentences of at most 50 words, concrete enough to start: what to use from the paper (its method, code, data or an open question), on what, and which result would count as success.",
+          ),
+        gain: z
+          .string()
+          .describe(
+            "What it would give, in one sentence of at most 30 words. Say which kind of gain it is: scientific contribution, fun, or practical use.",
+          ),
+        cost: z
+          .string()
+          .describe(
+            "A rough estimate of the time and money it takes, at most 25 words, for example 'two weekends and about $30 of GPU time'. Name what the estimate hangs on if it is uncertain.",
+          ),
+        plain: z
+          .string()
+          .describe(
+            "The whole project in plain English, in two or three sentences of at most 70 words together: what you would do, what you would get out of it, and what it takes.",
+          ),
+      }),
+    )
+    .describe(
+      "Exactly two projects that one person or a small team could start after reading this paper, chosen for the most gain at the least cost, the better ratio first. Gain is scientific contribution, fun or practical use; cost is time and money. They build on what this paper provides and differ from each other in kind.",
     ),
   links: z
     .array(
@@ -91,7 +134,18 @@ export const BriefSchema = z.object({
     ),
 });
 
-export type Brief = z.infer<typeof BriefSchema>;
+// A brief as a model writes it today.
+export type WrittenBrief = z.infer<typeof BriefSchema>;
+
+// A brief as it is stored. Briefs from before the plain-English versions and
+// the projects existed do not have them.
+export const StoredBriefSchema = BriefSchema.partial({
+  tldr_plain: true,
+  novelty_plain: true,
+  projects: true,
+});
+
+export type Brief = z.infer<typeof StoredBriefSchema>;
 
 export const RELEVANCE_LABELS = ["read", "skim", "skip"] as const;
 
@@ -116,6 +170,11 @@ export const RelevanceSchema = z.object({
     .describe(
       "One sentence of at most 45 words addressed to the reader as 'you': the part of their profile that decides it, the concrete thing in the paper, and the main doubt if there is one.",
     ),
+  reason_plain: z
+    .string()
+    .describe(
+      "The same verdict in plain English, in one or two sentences of at most 60 words together, still addressed to the reader as 'you': explain or replace every specialist term, so it can be understood without knowing the paper's vocabulary.",
+    ),
   related: z
     .array(
       z.object({
@@ -136,6 +195,12 @@ export const RelevanceSchema = z.object({
 
 export type Relevance = z.infer<typeof RelevanceSchema>;
 
+// A stored relevance note. Notes from before the plain-English reason existed
+// do not have it.
+export type StoredRelevance = Omit<Relevance, "reason_plain"> & {
+  reason_plain?: string;
+};
+
 function cleanText(value: string) {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -152,7 +217,7 @@ function isHttpUrl(value: string) {
 
 // The schema sent to the model cannot limit list lengths or number ranges, so
 // the limits are enforced here.
-export function normalizeBrief(brief: Brief): Brief {
+export function normalizeBrief(brief: WrittenBrief): WrittenBrief {
   const tags: string[] = [];
 
   for (const rawTag of brief.tags) {
@@ -163,7 +228,7 @@ export function normalizeBrief(brief: Brief): Brief {
     }
   }
 
-  const links: Brief["links"] = [];
+  const links: WrittenBrief["links"] = [];
 
   for (const link of brief.links) {
     const url = link.url.trim();
@@ -175,6 +240,7 @@ export function normalizeBrief(brief: Brief): Brief {
 
   return {
     tldr: cleanText(brief.tldr),
+    tldr_plain: cleanText(brief.tldr_plain),
     paper_type: brief.paper_type,
     claims: brief.claims.slice(0, MAX_CLAIMS).map((claim) => ({
       claim: cleanText(claim.claim),
@@ -184,6 +250,17 @@ export function normalizeBrief(brief: Brief): Brief {
     method: cleanText(brief.method),
     caveats: brief.caveats.map(cleanText).filter(Boolean).slice(0, MAX_CAVEATS),
     novelty: cleanText(brief.novelty),
+    novelty_plain: cleanText(brief.novelty_plain),
+    projects: brief.projects
+      .map((project) => ({
+        title: cleanText(project.title),
+        idea: cleanText(project.idea),
+        gain: cleanText(project.gain),
+        cost: cleanText(project.cost),
+        plain: cleanText(project.plain),
+      }))
+      .filter((project) => project.title && project.idea)
+      .slice(0, MAX_PROJECTS),
     links: links.slice(0, MAX_LINKS),
     tags: tags.slice(0, MAX_TAGS),
     reading_guide: cleanText(brief.reading_guide),
@@ -213,6 +290,7 @@ export function normalizeRelevance(
     label: relevance.label,
     score: Math.min(5, Math.max(1, Math.round(relevance.score))),
     reason: cleanText(relevance.reason),
+    reason_plain: cleanText(relevance.reason_plain),
     related: related.slice(0, MAX_RELATED),
   };
 }

@@ -9,17 +9,22 @@ import {
 import {
   buildReadInstruction,
   buildScoreInput,
+  READ_PROMPT_VERSION,
+  SCORE_PROMPT_VERSION,
 } from "../lib/analysis/prompts.ts";
 import { pickRelatedShortlist } from "../lib/analysis/related.ts";
 import {
   normalizeBrief,
   normalizeRelevance,
+  StoredBriefSchema,
 } from "../lib/analysis/schema.ts";
 import { ExternalRequestError } from "../lib/external-request.ts";
 
 function createBrief(overrides = {}) {
   return {
     tldr: "Nested adapters match full LoRA at a quarter of the rank.",
+    tldr_plain:
+      "Fine-tuning add-ons for language models come in sizes. One add-on trained this way can be cut down to any size and still works about as well.",
     paper_type: "method",
     claims: [
       {
@@ -31,6 +36,26 @@ function createBrief(overrides = {}) {
     method: "Trains nested low-rank adapters with one loss per prefix.",
     caveats: ["Only tested on models below one billion parameters."],
     novelty: "Applies Matryoshka training to LoRA ranks.",
+    novelty_plain:
+      "Until now each size needed its own training run. Here one run covers them all.",
+    projects: [
+      {
+        title: "One adapter for every phone",
+        idea: "Train one nested adapter on a small chat model and ship the largest prefix each device can hold.",
+        gain: "Practical use: one download instead of four.",
+        cost: "Two weekends and about $20 of GPU time.",
+        plain:
+          "Train one add-on and cut it to fit each device. It takes two weekends and a little rented computing.",
+      },
+      {
+        title: "Do nested ranks transfer across tasks?",
+        idea: "Reuse the paper's code to test whether a prefix trained on one task still helps on another.",
+        gain: "Scientific contribution: a result the paper leaves open.",
+        cost: "A week of evenings on a free GPU tier.",
+        plain:
+          "Check whether the cut-down add-on still helps on a job it was not trained for. A week of evenings, no money.",
+      },
+    ],
     links: [{ kind: "code", url: "https://github.com/example/nested-lora" }],
     tags: ["low-rank adaptation", "matryoshka"],
     reading_guide: "Start with Table 2 on page 6.",
@@ -74,6 +99,21 @@ test("a brief is cut down to the lengths the app shows", () => {
   const brief = normalizeBrief(
     createBrief({
       tldr: "  Nested adapters\n match   full LoRA. ",
+      tldr_plain: "  One add-on,\n every   size. ",
+      novelty_plain: " One run  covers them all. ",
+      projects: [
+        {
+          title: "  One adapter\n for every phone ",
+          idea: " Ship the  largest prefix. ",
+          gain: " Practical  use. ",
+          cost: " Two  weekends. ",
+          plain: " Cut it  to fit. ",
+        },
+        { title: " ", idea: "No title.", gain: "", cost: "", plain: "" },
+        { title: "No idea", idea: "  ", gain: "", cost: "", plain: "" },
+        { title: "Second", idea: "Kept.", gain: "", cost: "", plain: "" },
+        { title: "Third", idea: "One too many.", gain: "", cost: "", plain: "" },
+      ],
       claims: Array.from({ length: 6 }, (_, index) => ({
         claim: `Claim ${index}`,
         evidence: "Evidence",
@@ -91,6 +131,18 @@ test("a brief is cut down to the lengths the app shows", () => {
   );
 
   assert.equal(brief.tldr, "Nested adapters match full LoRA.");
+  assert.equal(brief.tldr_plain, "One add-on, every size.");
+  assert.equal(brief.novelty_plain, "One run covers them all.");
+  assert.deepEqual(brief.projects, [
+    {
+      title: "One adapter for every phone",
+      idea: "Ship the largest prefix.",
+      gain: "Practical use.",
+      cost: "Two weekends.",
+      plain: "Cut it to fit.",
+    },
+    { title: "Second", idea: "Kept.", gain: "", cost: "", plain: "" },
+  ]);
   assert.equal(brief.claims.length, 4);
   assert.deepEqual(brief.caveats, ["One", "Two", "Three", "Four"]);
   assert.deepEqual(brief.tags, ["lora", "dense retrieval", "a", "b", "c"]);
@@ -99,12 +151,28 @@ test("a brief is cut down to the lengths the app shows", () => {
   ]);
 });
 
+test("a brief from before plain English and projects existed is still read", () => {
+  const earlier = createBrief();
+
+  delete earlier.tldr_plain;
+  delete earlier.novelty_plain;
+  delete earlier.projects;
+
+  const stored = StoredBriefSchema.parse(earlier);
+
+  assert.equal(stored.tldr, earlier.tldr);
+  assert.equal(stored.tldr_plain, undefined);
+  assert.equal(stored.projects, undefined);
+  assert.equal(StoredBriefSchema.parse(createBrief()).projects.length, 2);
+});
+
 test("relevance keeps its score in range and only names offered papers", () => {
   const relevance = normalizeRelevance(
     {
       label: "read",
       score: 9,
       reason: "  It is  on your topic. ",
+      reason_plain: "  It is about  what you follow. ",
       related: [
         { arxiv_id: "2605.07850", note: "extends  it" },
         { arxiv_id: "2605.07850", note: "again" },
@@ -116,6 +184,7 @@ test("relevance keeps its score in range and only names offered papers", () => {
 
   assert.equal(relevance.score, 5);
   assert.equal(relevance.reason, "It is on your topic.");
+  assert.equal(relevance.reason_plain, "It is about what you follow.");
   assert.deepEqual(relevance.related, [
     { arxiv_id: "2605.07850", note: "extends it" },
   ]);
@@ -229,6 +298,11 @@ test("the score input carries the profile, the brief and earlier verdicts", () =
 
   assert.match(input, /<profile>\nI follow retrieval\.\n<\/profile>/);
   assert.match(input, /"tldr": "Nested adapters match full LoRA/);
+  assert.match(input, /"novelty": "Applies Matryoshka training/);
+  // The judge reads the technical brief only: the plain-English versions say
+  // the same thing again, and the projects are not about relevance.
+  assert.doesNotMatch(input, /tldr_plain|novelty_plain|"projects"/);
+  assert.doesNotMatch(input, /One adapter for every phone/);
   assert.match(input, /- id: 2606\.07654\n {2}title: Matryoshka Embeddings\n {2}verdict: saved\n {2}summary: Nested embeddings\./);
   assert.match(input, /title: \(untitled\)\n {2}verdict: no verdict yet/);
 
@@ -286,6 +360,8 @@ test("a read sends the PDF first and returns a tidy brief with its cost data", a
 
   assert.equal(result.status, "completed");
   assert.deepEqual(result.output.tags, ["lora"]);
+  assert.equal(result.output.projects.length, 2);
+  assert.match(result.output.tldr_plain, /cut down to any size/);
   assert.equal(result.run.model, "claude-opus-5-5");
   assert.equal(result.run.stopReason, "end_turn");
   assert.equal(result.run.usage.inputTokens, 50_000);
@@ -363,6 +439,7 @@ test("a score keeps the profile out of the stored prompt and drops unknown paper
           label: "read",
           score: 7,
           reason: "It is on your topic.",
+          reason_plain: "It is about what you follow.",
           related: [
             { arxiv_id: "2606.07654", note: "extends" },
             { arxiv_id: "1234.56789", note: "invented" },
@@ -395,6 +472,7 @@ test("a score keeps the profile out of the stored prompt and drops unknown paper
 
   assert.equal(result.status, "completed");
   assert.equal(result.output.score, 5);
+  assert.equal(result.output.reason_plain, "It is about what you follow.");
   assert.deepEqual(result.output.related, [
     { arxiv_id: "2606.07654", note: "extends" },
   ]);
@@ -404,4 +482,9 @@ test("a score keeps the profile out of the stored prompt and drops unknown paper
     /A private statement about retrieval\./,
   );
   assert.equal(client.requests[0].output_config.effort, "low");
+});
+
+test("the prompts carry the version that asks for plain English and projects", () => {
+  assert.equal(READ_PROMPT_VERSION, "read-v2");
+  assert.equal(SCORE_PROMPT_VERSION, "score-v2");
 });

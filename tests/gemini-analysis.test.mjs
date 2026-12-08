@@ -8,6 +8,8 @@ import { ExternalRequestError } from "../lib/external-request.ts";
 function createBrief(overrides = {}) {
   return {
     tldr: "Nested adapters match full LoRA at a quarter of the rank.",
+    tldr_plain:
+      "Fine-tuning add-ons for language models come in sizes. One add-on trained this way can be cut down to any size and still works about as well.",
     paper_type: "method",
     claims: [
       {
@@ -19,6 +21,26 @@ function createBrief(overrides = {}) {
     method: "Trains nested low-rank adapters with one loss per prefix.",
     caveats: ["Only tested on models below one billion parameters."],
     novelty: "Applies Matryoshka training to LoRA ranks.",
+    novelty_plain:
+      "Until now each size needed its own training run. Here one run covers them all.",
+    projects: [
+      {
+        title: "One adapter for every phone",
+        idea: "Train one nested adapter on a small chat model and ship the largest prefix each device can hold.",
+        gain: "Practical use: one download instead of four.",
+        cost: "Two weekends and about $20 of GPU time.",
+        plain:
+          "Train one add-on and cut it to fit each device. It takes two weekends and a little rented computing.",
+      },
+      {
+        title: "Do nested ranks transfer across tasks?",
+        idea: "Reuse the paper's code to test whether a prefix trained on one task still helps on another.",
+        gain: "Scientific contribution: a result the paper leaves open.",
+        cost: "A week of evenings on a free GPU tier.",
+        plain:
+          "Check whether the cut-down add-on still helps on a job it was not trained for. A week of evenings, no money.",
+      },
+    ],
     links: [{ kind: "code", url: "https://github.com/example/nested-lora" }],
     tags: ["Low-Rank Adaptation", "matryoshka"],
     reading_guide: "Start with Table 2 on page 6.",

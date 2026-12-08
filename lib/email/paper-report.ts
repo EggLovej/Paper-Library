@@ -1,4 +1,4 @@
-import { BriefSchema, type Brief } from "@/lib/analysis/schema";
+import { StoredBriefSchema, type Brief } from "@/lib/analysis/schema";
 import { formatModelName } from "@/lib/model-names";
 import {
   PAPER_RATING_LABELS,
@@ -12,6 +12,13 @@ import {
 import { signRatingAction } from "@/lib/rating-action-tokens";
 
 const RESEND_TIMEOUT_MS = 15_000;
+
+// The owner's verdict on the paper as the report shows it.
+type RelevanceNote = {
+  label: string;
+  reason: string;
+  reasonPlain: string | null;
+};
 
 type PaperReportEmail = {
   paperId: string;
@@ -27,7 +34,7 @@ type PaperReportEmail = {
     | {
         kind: "brief";
         brief: Brief;
-        relevance: { label: string; reason: string } | null;
+        relevance: RelevanceNote | null;
       }
     | {
         kind: "summary";
@@ -64,8 +71,12 @@ function getRelevanceNote(label: string | null, relevance: unknown) {
   }
 
   const reason = "reason" in relevance ? relevance.reason : null;
+  const reasonPlain =
+    "reason_plain" in relevance && typeof relevance.reason_plain === "string"
+      ? relevance.reason_plain
+      : null;
 
-  return typeof reason === "string" ? { label, reason } : null;
+  return typeof reason === "string" ? { label, reason, reasonPlain } : null;
 }
 
 // Turns a stored paper into a report, or null when the paper has neither a
@@ -77,7 +88,7 @@ export function buildPaperReport(
     return null;
   }
 
-  const parsedBrief = BriefSchema.safeParse(paper.brief);
+  const parsedBrief = StoredBriefSchema.safeParse(paper.brief);
   let content: PaperReportEmail["content"];
 
   if (parsedBrief.success) {
@@ -207,16 +218,28 @@ function listHtml(items: string[]) {
     .join("")}</ul>`;
 }
 
-function briefHtml(
-  brief: Brief,
-  relevance: { label: string; reason: string } | null,
-) {
+const PLAIN_STYLE =
+  "margin:8px 0 0;font-size:15px;line-height:1.65;color:#52525b;";
+
+// A plain-English version under its technical text, when there is one.
+function plainHtml(value: string | null | undefined) {
+  return value
+    ? `<p style="${PLAIN_STYLE}"><strong style="color:#3f3f46;">In plain English:</strong> ${escapeHtml(value)}</p>`
+    : "";
+}
+
+function briefHtml(brief: Brief, relevance: RelevanceNote | null) {
   const relevanceBox = relevance
     ? `<div style="margin:0 0 20px;padding:14px 16px;border-radius:8px;background:#fefce8;border:1px solid #fde68a;">
-          <p style="margin:0 0 4px;font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#854d0e;">${escapeHtml(RELEVANCE_HEADINGS[relevance.label] ?? relevance.label)}</p>
+          <p style="margin:0 0 4px;font-size:13px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#854d0e;">Verdict: ${escapeHtml(RELEVANCE_HEADINGS[relevance.label] ?? relevance.label)}</p>
           <p style="margin:0;font-size:15px;line-height:1.6;color:#422006;">${escapeHtml(relevance.reason)}</p>
+          ${relevance.reasonPlain ? `<p style="margin:8px 0 0;font-size:15px;line-height:1.6;color:#713f12;"><strong>In plain English:</strong> ${escapeHtml(relevance.reasonPlain)}</p>` : ""}
         </div>`
     : "";
+  const projects = (brief.projects ?? []).map(
+    (project) =>
+      `<strong style="color:#18181b;">${escapeHtml(project.title)}</strong><br>${escapeHtml(project.idea)}<br><span style="color:#71717a;">Gain:</span> ${escapeHtml(project.gain)}<br><span style="color:#71717a;">Cost:</span> ${escapeHtml(project.cost)}<br><span style="color:#52525b;"><strong>In plain English:</strong> ${escapeHtml(project.plain)}</span>`,
+  );
   const claims = brief.claims.map(
     (claim) =>
       `<strong style="color:#18181b;">${escapeHtml(claim.claim)}</strong><br>${escapeHtml(claim.evidence)} <span style="color:#71717a;">(${escapeHtml(claim.where)})</span>`,
@@ -228,11 +251,14 @@ function briefHtml(
 
   return `
     ${relevanceBox}
-    <p style="margin:0;font-size:17px;line-height:1.6;color:#18181b;">${escapeHtml(brief.tldr)}</p>
+    ${sectionHtml("Short summary", brief.tldr)}
+    ${plainHtml(brief.tldr_plain)}
+    ${sectionHtml("What it adds", brief.novelty)}
+    ${plainHtml(brief.novelty_plain)}
+    ${projects.length ? `<h2 style="${HEADING_STYLE}">Two projects worth trying</h2>${listHtml(projects)}` : ""}
     ${claims.length ? `<h2 style="${HEADING_STYLE}">What it claims</h2>${listHtml(claims)}` : ""}
     ${sectionHtml("How it works", brief.method)}
     ${brief.caveats.length ? `<h2 style="${HEADING_STYLE}">Reasons for doubt</h2>${listHtml(brief.caveats.map(escapeHtml))}` : ""}
-    ${sectionHtml("What is new", brief.novelty)}
     ${sectionHtml("If you have ten minutes", brief.reading_guide)}
     ${links.length ? `<h2 style="${HEADING_STYLE}">Links</h2>${listHtml(links)}` : ""}
     ${brief.tags.length ? `<p style="margin:20px 0 0;font-size:13px;color:#71717a;">${escapeHtml(brief.tags.join(" · "))}</p>` : ""}
@@ -297,18 +323,37 @@ function getHtml(report: PaperReportEmail) {
   `;
 }
 
-function briefText(
-  brief: Brief,
-  relevance: { label: string; reason: string } | null,
-) {
+function briefText(brief: Brief, relevance: RelevanceNote | null) {
+  const plain = (value: string | null | undefined) =>
+    value ? [`In plain English: ${value}`] : [];
+
   return [
     ...(relevance
       ? [
-          `${RELEVANCE_HEADINGS[relevance.label] ?? relevance.label}: ${relevance.reason}`,
+          `Verdict: ${RELEVANCE_HEADINGS[relevance.label] ?? relevance.label}. ${relevance.reason}`,
+          ...plain(relevance.reasonPlain),
           "",
         ]
       : []),
+    "Short summary",
     brief.tldr,
+    ...plain(brief.tldr_plain),
+    "",
+    "What it adds",
+    brief.novelty,
+    ...plain(brief.novelty_plain),
+    ...((brief.projects ?? []).length
+      ? [
+          "",
+          "Two projects worth trying",
+          ...(brief.projects ?? []).flatMap((project) => [
+            `- ${project.title}: ${project.idea}`,
+            `  Gain: ${project.gain}`,
+            `  Cost: ${project.cost}`,
+            `  In plain English: ${project.plain}`,
+          ]),
+        ]
+      : []),
     "",
     "What it claims",
     ...brief.claims.map(
@@ -320,9 +365,6 @@ function briefText(
     "",
     "Reasons for doubt",
     ...brief.caveats.map((caveat) => `- ${caveat}`),
-    "",
-    "What is new",
-    brief.novelty,
     "",
     "If you have ten minutes",
     brief.reading_guide,

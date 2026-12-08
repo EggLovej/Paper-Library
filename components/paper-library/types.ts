@@ -16,6 +16,8 @@ export type PaperRelevance = {
   label: "read" | "skim" | "skip";
   score: number;
   reason: string;
+  // Missing on notes from before the plain-English version existed.
+  reason_plain?: string | null;
   related: Array<{ arxiv_id: string; note: string }>;
 };
 
