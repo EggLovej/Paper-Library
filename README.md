@@ -102,6 +102,11 @@ A paper gets two results from two separate model calls:
   and a shortlist of library papers that look related. Only the curator sees
   the note.
 
+A PDF may have up to 80 MB. Claude takes a PDF inside a request only up to
+about 24 MB, so a larger one is uploaded to Claude's file storage first, read
+from there, and deleted again after the read. Gemini gets every PDF inside the
+request and has not been tried on PDFs that large.
+
 An open paper shows them on two tabs:
 
 - **Brief** has four sections: the verdict, a short summary, what the paper

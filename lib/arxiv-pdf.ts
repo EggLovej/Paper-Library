@@ -2,7 +2,9 @@ import { fetchExternalResource } from "./external-request.ts";
 import { RetryablePaperProcessingError } from "./paper-processing-errors.ts";
 
 const ARXIV_PDF_TIMEOUT_MS = 30_000;
-const ARXIV_PDF_MAX_BYTES = 40 * 1024 * 1024;
+// The largest paper met so far has 43 MB, mostly figures. The reader uploads
+// a PDF this large instead of sending it inside its request.
+const ARXIV_PDF_MAX_BYTES = 80 * 1024 * 1024;
 
 export async function downloadArxivPdf(arxivId: string) {
   const { response: pdfResponse, body: pdfBytes } = await fetchExternalResource(

@@ -12,6 +12,9 @@
 // ANTHROPIC_API_KEY of the library to work on. `submit` and `collect` change
 // that library; `plan` only reads. Nothing is emailed.
 //
+// A PDF too large to sit inside a request is uploaded to Claude's file storage
+// by `submit` and deleted from there by `collect`.
+//
 // The relevance is not judged here: `collect` queues the papers that still
 // wait for a verdict, and the app judges them against the stored profile.
 
@@ -24,8 +27,11 @@ import { createClient } from "@supabase/supabase-js";
 
 import {
   buildReadBatchParams,
+  deleteUploadedPdf,
   estimateCostUsd,
+  needsUpload,
   readResultFromBatchMessage,
+  uploadPaperPdf,
 } from "../lib/analysis/claude.ts";
 import { getClaudeModel } from "../lib/analysis/models.ts";
 import { rankKnownTags } from "../lib/analysis/related.ts";
@@ -40,6 +46,9 @@ const PDF_DIRECTORY = path.join(WORK_DIRECTORY, "pdfs");
 // A batch may hold 256 MB. PDFs grow by a third when encoded, so this leaves
 // a wide margin.
 const MAX_BATCH_PDF_BYTES = 120 * 1024 * 1024;
+// A PDF too large to sit inside a request is uploaded to Claude instead. A
+// batch may take a day, and the upload has to outlive it; `collect` deletes it.
+const UPLOAD_LIFETIME_SECONDS = 3 * 24 * 60 * 60;
 // arXiv asks automated readers to leave a few seconds between requests.
 const ARXIV_PAUSE_MS = 3_000;
 const BATCH_DISCOUNT = 0.5;
@@ -241,11 +250,11 @@ async function submit() {
     }
 
     const batch = await anthropic.messages.batches.create({
-      requests: pending.map(({ paper, pdf }) => ({
+      requests: pending.map(({ paper, document }) => ({
         custom_id: toCustomId(paper.arxiv_id),
         params: buildReadBatchParams(
           {
-            pdf,
+            ...document,
             arxivId: paper.arxiv_id,
             title: paper.title,
             authors: paper.authors,
@@ -262,12 +271,14 @@ async function submit() {
       createdAt: new Date().toISOString(),
       model,
       knownTags,
-      papers: pending.map(({ paper }) => ({
+      papers: pending.map(({ paper, document }) => ({
         customId: toCustomId(paper.arxiv_id),
         paperId: paper.id,
         arxivId: paper.arxiv_id,
         title: paper.title,
         authors: paper.authors,
+        // Only set for a PDF that was uploaded.
+        fileId: document.fileId,
       })),
     });
     await saveState(state);
@@ -287,16 +298,34 @@ async function submit() {
       continue;
     }
 
-    if (pendingBytes + loaded.pdf.byteLength > MAX_BATCH_PDF_BYTES) {
-      await sendPending();
-    }
-
-    pending.push({ paper, pdf: loaded.pdf });
-    pendingBytes += loaded.pdf.byteLength;
-
     if (loaded.downloaded) {
       await new Promise((resolve) => setTimeout(resolve, ARXIV_PAUSE_MS));
     }
+
+    let document = { pdf: loaded.pdf };
+    let bytesInRequest = loaded.pdf.byteLength;
+
+    if (needsUpload(loaded.pdf)) {
+      try {
+        document = {
+          fileId: await uploadPaperPdf(loaded.pdf, paper.arxiv_id, {
+            client: anthropic,
+            lifetimeSeconds: UPLOAD_LIFETIME_SECONDS,
+          }),
+        };
+        bytesInRequest = 0;
+      } catch (error) {
+        console.warn(`${paper.arxiv_id}: upload failed, left out (${error.message})`);
+        continue;
+      }
+    }
+
+    if (pendingBytes + bytesInRequest > MAX_BATCH_PDF_BYTES) {
+      await sendPending();
+    }
+
+    pending.push({ paper, document });
+    pendingBytes += bytesInRequest;
   }
 
   await sendPending();
@@ -452,6 +481,18 @@ async function collect() {
 
       if (await queueScore(supabase, paper)) {
         totals.queued += 1;
+      }
+    }
+
+    // The uploads were only needed while the batch ran.
+    for (const paper of batch.papers) {
+      if (
+        paper.fileId &&
+        !(await deleteUploadedPdf(paper.fileId, { client: anthropic }))
+      ) {
+        console.warn(
+          `${paper.arxivId}: the uploaded PDF could not be deleted. It expires on its own.`,
+        );
       }
     }
 
