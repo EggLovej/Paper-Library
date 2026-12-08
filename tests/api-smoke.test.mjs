@@ -218,12 +218,20 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
 
-  const analyzeAsVisitor = await analyze({}, { model: "gemini-2.5-flash" });
+  const analyzeAsVisitor = await analyze({}, { model: "gemini-3.8-flash" });
   assert.equal(analyzeAsVisitor.status, 401);
 
   const analyzeUnknownModel = await analyze({ Cookie: cookie }, { model: "gpt-4" });
   assert.equal(analyzeUnknownModel.status, 400);
   assert.match((await analyzeUnknownModel.json()).error, /not on offer/i);
+
+  // A model its provider has retired is refused like an unknown one.
+  const analyzeRetiredModel = await analyze(
+    { Cookie: cookie },
+    { model: "gemini-2.5-pro" },
+  );
+  assert.equal(analyzeRetiredModel.status, 400);
+  assert.match((await analyzeRetiredModel.json()).error, /not on offer/i);
 
   const analyzeWithoutKey = await analyze(
     { Cookie: cookie },
@@ -243,7 +251,7 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
   // A usable model gets past the checks, as far as the missing database.
   const analyzeUsable = await analyze(
     { Cookie: cookie },
-    { model: "gemini-2.5-flash" },
+    { model: "gemini-3.8-flash" },
   );
   assert.equal(analyzeUsable.status, 500);
   assert.match((await analyzeUsable.json()).error, /Supabase is not configured/i);

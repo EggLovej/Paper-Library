@@ -33,7 +33,7 @@ test("Claude reads new papers unless the provider says gemini", () => {
   );
   assert.equal(
     getDefaultAnalysisModel({ ANALYSIS_PROVIDER: "gemini" }),
-    "gemini-2.5-flash",
+    "gemini-3.8-flash",
   );
   assert.equal(
     getDefaultAnalysisModel({ CLAUDE_MODEL: "claude-sonnet-5-5" }),
@@ -43,7 +43,7 @@ test("Claude reads new papers unless the provider says gemini", () => {
 
 test("the provider of a model follows from its name", () => {
   assert.equal(getProviderOfModel("claude-opus-5-5"), "claude");
-  assert.equal(getProviderOfModel("gemini-2.5-pro"), "gemini");
+  assert.equal(getProviderOfModel("gemini-3.8-flash"), "gemini");
   assert.equal(getProviderOfModel("gpt-4"), null);
 });
 
@@ -54,39 +54,46 @@ test("a model is usable only when its provider has a key", () => {
     models.map((model) => [model.id, model.available, model.isDefault]),
     [
       ["claude-opus-5-5", true, true],
-      ["gemini-2.5-flash", false, false],
-      ["gemini-2.5-pro", false, false],
+      ["gemini-3.8-flash", false, false],
     ],
   );
   assert.equal(models[0].label, "Claude Opus 5.5");
+  assert.equal(models[1].label, "Gemini 3.8 Flash");
 
   const withGemini = listAnalysisModels({ GOOGLE_API_KEY: "key" });
 
   assert.deepEqual(
     withGemini.map((model) => model.available),
-    [false, true, true],
+    [false, true],
   );
 });
 
 test("a model named in the environment is offered once, and first", () => {
   const models = listAnalysisModels({
     ANALYSIS_PROVIDER: "gemini",
-    GEMINI_MODEL: "gemini-2.5-pro",
+    GEMINI_MODEL: "gemini-4-hydrogen",
   });
 
   assert.deepEqual(
     models.map((model) => [model.id, model.isDefault]),
     [
       ["claude-opus-5-5", false],
-      ["gemini-2.5-pro", true],
-      ["gemini-2.5-flash", false],
+      ["gemini-4-hydrogen", true],
+      ["gemini-3.8-flash", false],
     ],
   );
 });
 
 test("a model that is not on offer is not found", () => {
   assert.equal(findAnalysisModel("gpt-4", {}), null);
-  assert.equal(findAnalysisModel("gemini-2.5-flash", {})?.provider, "gemini");
+  assert.equal(findAnalysisModel("gemini-3.8-flash", {})?.provider, "gemini");
+});
+
+test("the Gemini models Google has retired are no longer on offer", () => {
+  const env = { GOOGLE_API_KEY: "key" };
+
+  assert.equal(findAnalysisModel("gemini-2.5-flash", env), null);
+  assert.equal(findAnalysisModel("gemini-2.5-pro", env), null);
 });
 
 test("a paper with one brief has one thing to show", () => {
@@ -121,7 +128,7 @@ test("the primary analysis comes first, then the other models", () => {
   assert.equal(views[1].brief.tldr, "Gemini");
   assert.equal(analysisReplaces(paper, "claude-opus-5-5"), true);
   assert.equal(analysisReplaces(paper, "gemini-2.5-flash"), true);
-  assert.equal(analysisReplaces(paper, "gemini-2.5-pro"), false);
+  assert.equal(analysisReplaces(paper, "gemini-3.8-flash"), false);
 });
 
 test("a paper from before briefs shows its summary under its model", () => {
@@ -158,9 +165,9 @@ test("the earlier summary stays until its own model has written a brief", () => 
   assert.deepEqual(
     listAnalysisViews({
       ...withClaude,
-      other_analyses: [{ model: "gemini-2.5-pro", brief: brief("Pro") }],
+      other_analyses: [{ model: "gemini-3.8-flash", brief: brief("New") }],
     }).map((view) => view.label),
-    ["Claude Opus 5.5", "Gemini 2.5 Pro", "Earlier summary"],
+    ["Claude Opus 5.5", "Gemini 3.8 Flash", "Earlier summary"],
   );
 
   assert.deepEqual(
