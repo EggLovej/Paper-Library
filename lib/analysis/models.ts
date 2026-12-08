@@ -18,14 +18,12 @@ export type AnalysisModel = {
 type Environment = Record<string, string | undefined>;
 
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
-// The models on offer besides the ones the environment names.
-const OFFERED_MODELS = [
-  DEFAULT_CLAUDE_MODEL,
-  DEFAULT_GEMINI_MODEL,
-  "gemini-2.5-pro",
-];
+// The models on offer besides the ones the environment names. A model its
+// provider has retired must leave this list: Google answers some retired
+// names with a different, cheaper model without saying so, and rejects others.
+const OFFERED_MODELS = [DEFAULT_CLAUDE_MODEL, DEFAULT_GEMINI_MODEL];
 
 export function getProviderOfModel(modelId: string): AnalysisProvider | null {
   if (modelId.startsWith("claude-")) {

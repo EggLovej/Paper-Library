@@ -61,7 +61,7 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - signed email verdict buttons use `EMAIL_ACTION_SECRET`
 - the local Chrome extension uses `EXTENSION_API_SECRET`
 - `CRON_SECRET` opens `/api/jobs/process` to the scheduled callers (see Processing)
-- `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds the Gemini models as readers; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
+- `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds Gemini as a second reader; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
 - `APP_BASE_URL` must be the deployed URL in production so email links point to the right app
 - Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
 
@@ -138,8 +138,8 @@ paper, a relevance note about 2 cents.
 ### More than one model
 
 Claude reads new papers. In curator mode, an open paper has **Analyze again**
-with a choice of model: Claude Opus 5.5, Gemini 2.5 Flash or Gemini 2.5 Pro. A
-model is selectable when its API key is set.
+with a choice of model: Claude Opus 5.5 or Gemini 3.8 Flash. A model is
+selectable when its API key is set.
 
 - Every model gets the same instructions and writes the same brief format, so
   two analyses of one paper can be compared.
@@ -152,9 +152,13 @@ model is selectable when its API key is set.
   note use it. The relevance note is always written by Claude.
 - Analyzing again sends no report email. If it fails, the paper keeps what it
   had and shows the error.
-- Papers from before briefs existed show their old summary as **Earlier
-  summary** until the model that wrote it (Gemini 2.5 Flash) has analysed them
-  again.
+- Papers from before briefs existed keep their old summary as **Earlier
+  summary** next to newer analyses. Gemini 2.5 Flash wrote it. Google retired
+  that model on 1 December 2026, so it can no longer be chosen.
+- The list of models is in `lib/analysis/models.ts`. When a provider retires a
+  model, replace it there: Google answers some retired names with a cheaper
+  model without saying so. The run log (`paper_generation_runs.model`) records
+  the model that really answered.
 
 ### Papers read before briefs existed
 

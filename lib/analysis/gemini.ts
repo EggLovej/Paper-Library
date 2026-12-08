@@ -20,7 +20,10 @@ import {
   type WrittenBrief,
 } from "./schema.ts";
 
-const GEMINI_TIMEOUT_MS = 180_000;
+// As long as Claude's read gets, which is the most that still fits into one
+// 300 s invocation with the PDF download and the steps after the read. Gemini
+// 3.8 Flash was measured at 110 to 165 s for a paper.
+const GEMINI_TIMEOUT_MS = 200_000;
 
 // Finish reasons that mean the model would not write about this paper. Asking
 // again gets the same answer.

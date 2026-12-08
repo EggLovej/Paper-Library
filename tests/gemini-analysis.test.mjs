@@ -68,7 +68,7 @@ function createFakeClient(response) {
         return {
           candidates: [{ finishReason: "STOP" }],
           usageMetadata,
-          modelVersion: "gemini-2.5-flash",
+          modelVersion: "gemini-3.8-flash",
           ...response,
         };
       },
@@ -88,7 +88,7 @@ test("Gemini is given the PDF, the same instructions and the brief's format", as
   const client = createFakeClient({ text: JSON.stringify(createBrief()) });
   const result = await readPaperWithGemini(input, {
     client,
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
   });
 
   assert.equal(result.status, "completed");
@@ -98,7 +98,7 @@ test("Gemini is given the PDF, the same instructions and the brief's format", as
 
   const [request] = client.requests;
 
-  assert.equal(request.model, "gemini-2.5-flash");
+  assert.equal(request.model, "gemini-3.8-flash");
   assert.deepEqual(request.contents[0].inlineData, {
     data: Buffer.from(input.pdf).toString("base64"),
     mimeType: "application/pdf",
@@ -116,10 +116,10 @@ test("the run records what Gemini used, thinking included", async () => {
   const client = createFakeClient({ text: JSON.stringify(createBrief()) });
   const { run } = await readPaperWithGemini(input, {
     client,
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
   });
 
-  assert.equal(run.model, "gemini-2.5-flash");
+  assert.equal(run.model, "gemini-3.8-flash");
   assert.equal(run.stopReason, "STOP");
   assert.deepEqual(run.usage, {
     inputTokens: 40_000,
