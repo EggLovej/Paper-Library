@@ -2,7 +2,9 @@ import { after } from "next/server";
 
 import { getNonEmptyString, invalidJsonResponse } from "@/lib/api/responses";
 import { logSystemAuditEvent } from "@/lib/auth/audit";
+import { getErrorMessage } from "@/lib/errors";
 import { isPaperRating, type PaperRating } from "@/lib/paper-ratings";
+import { setVerdictFromRating } from "@/lib/verdicts";
 import { runPaperWorker } from "@/lib/jobs/paper-processing-jobs";
 import { submitPaperUrl } from "@/lib/papers/submit-paper";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -75,18 +77,12 @@ async function applyInitialRating({
     return { error: "Supabase is not configured." };
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .update({
-      rating,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paperId)
-    .select("id, rating")
-    .maybeSingle<{ id: string; rating: PaperRating | null }>();
+  let data: { id: string; rating: string | null } | null;
 
-  if (error) {
-    return { error: error.message };
+  try {
+    data = await setVerdictFromRating(supabase, paperId, rating, "extension");
+  } catch (error) {
+    return { error: getErrorMessage(error, "The rating could not be saved.") };
   }
 
   if (!data) {
@@ -199,7 +195,7 @@ export async function POST(request: Request) {
         );
       }
 
-      rating = ratingResult.paper.rating;
+      rating = body.rating;
     }
 
     after(() =>

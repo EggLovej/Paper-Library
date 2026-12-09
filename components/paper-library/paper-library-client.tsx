@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -31,7 +32,7 @@ import {
 } from "./paper-ui";
 import { ProcessStatus } from "./process-status";
 import { SavedProjectsView } from "./saved-projects-view";
-import { SidebarNavigation } from "./sidebar-navigation";
+import { OWNER_VIEWS, SidebarNavigation } from "./sidebar-navigation";
 import { useActivity } from "./use-activity";
 import { useAdminSession } from "./use-admin-session";
 import { useSavedProjects } from "./use-saved-projects";
@@ -62,6 +63,15 @@ function readStoredComplexityMode(): ComplexityMode {
     // switched off in the browser.
     return "normal";
   }
+}
+
+// The paper a link names, as in /?paper=2412.07947.
+function findLinkedPaper(papers: Paper[]) {
+  const arxivId = new URLSearchParams(window.location.search).get("paper");
+
+  return arxivId
+    ? (papers.find((paper) => paper.arxiv_id === arxivId) ?? null)
+    : null;
 }
 
 function storeComplexityMode(mode: ComplexityMode) {
@@ -102,7 +112,13 @@ export function PaperLibraryClient() {
   );
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isThemeChanging, setIsThemeChanging] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>("inbox");
+  const [chosenViewMode, setViewMode] = useState<ViewMode>("inbox");
+  // Verdicts are private, so a visitor starts with every paper and has no
+  // inbox, reading stack or toss pile.
+  const homeViewMode: ViewMode = isAdmin ? "inbox" : "all";
+  const viewMode =
+    !isAdmin && OWNER_VIEWS.includes(chosenViewMode) ? "all" : chosenViewMode;
+  const linkedPaperOpened = useRef(false);
   const [ratingFilter, setRatingFilter] = useState<RatingFilter>("any");
   const [searchQuery, setSearchQuery] = useState("");
   const [authorFilter, setAuthorFilter] = useState<string | null>(null);
@@ -220,8 +236,21 @@ export function PaperLibraryClient() {
     let ignore = false;
 
     void fetchPapers().then((nextState) => {
-      if (!ignore) {
-        setPapersState(nextState);
+      if (ignore) {
+        return;
+      }
+
+      setPapersState(nextState);
+
+      // A link from a Telegram card names the paper to open, once.
+      if (!linkedPaperOpened.current && nextState.status === "ready") {
+        const linkedPaper = findLinkedPaper(nextState.papers);
+
+        linkedPaperOpened.current = true;
+
+        if (linkedPaper) {
+          setSelectedPaperId(linkedPaper.id);
+        }
       }
     });
 
@@ -396,7 +425,12 @@ export function PaperLibraryClient() {
         ...current,
         papers: current.papers.map((paper) =>
           paper.id === paperId
-            ? { ...paper, rating: updatedPaper.rating }
+            ? {
+                ...paper,
+                rating: updatedPaper.rating,
+                // A rating ends a "Later", so the paper is back in its view.
+                snoozed_until: updatedPaper.snoozed_until ?? null,
+              }
             : paper,
         ),
       }));
@@ -727,7 +761,7 @@ export function PaperLibraryClient() {
     viewMode !== "projects" &&
     viewMode !== "activity";
   const hasFilters =
-    viewMode !== "inbox" ||
+    viewMode !== homeViewMode ||
     ratingFilter !== "any" ||
     searchQuery.trim().length > 0 ||
     Boolean(authorFilter) ||
@@ -784,6 +818,7 @@ export function PaperLibraryClient() {
       <div className="paper-app min-h-screen px-6 py-10 text-[var(--desk-ink)] transition-colors">
         <div className="mx-auto grid min-h-screen w-full max-w-[96rem] gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <SidebarNavigation
+            isAdmin={isAdmin}
             viewMode={viewMode}
             onViewModeChange={setViewMode}
             paperCounts={paperCounts}
@@ -914,7 +949,7 @@ export function PaperLibraryClient() {
                           onSortChange={setDirectorySort}
                         />
                       ) : null}
-                      {isPaperView ? (
+                      {isAdmin && isPaperView ? (
                         <label className="flex items-center gap-2 text-sm font-medium text-[var(--desk-muted)]">
                           Verdict
                           <select

@@ -1,9 +1,10 @@
+import { after } from "next/server";
+
 import { logAdminAuditEvent } from "@/lib/auth/audit";
-import {
-  isPaperRating,
-  PAPER_RATING_LABELS,
-  type PaperRating,
-} from "@/lib/paper-ratings";
+import { getErrorMessage } from "@/lib/errors";
+import { isPaperRating, PAPER_RATING_LABELS } from "@/lib/paper-ratings";
+import { refreshTelegramCard } from "@/lib/telegram/notify";
+import { setVerdictFromRating } from "@/lib/verdicts";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { verifyRatingActionToken } from "@/lib/rating-action-tokens";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -46,19 +47,18 @@ async function updateRating({
     );
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .update({
-      rating,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", paperId)
-    .select("id, rating")
-    .maybeSingle<{ id: string; rating: PaperRating | null }>();
+  let data: { id: string; rating: string | null } | null;
 
-  if (error) {
+  try {
+    const paper = await setVerdictFromRating(supabase, paperId, rating, "email");
+
+    data = paper ? { id: paper.id, rating: paper.rating } : null;
+  } catch (error) {
     return Response.json(
-      { error: "The rating could not be updated.", details: error.message },
+      {
+        error: "The rating could not be updated.",
+        details: getErrorMessage(error, "Unknown error."),
+      },
       { status: 500 },
     );
   }
@@ -66,6 +66,8 @@ async function updateRating({
   if (!data) {
     return Response.json({ error: "Paper not found." }, { status: 404 });
   }
+
+  after(() => refreshTelegramCard(supabase, paperId));
 
   await logAdminAuditEvent(supabase, request, {
     action: "paper_rating_updated",

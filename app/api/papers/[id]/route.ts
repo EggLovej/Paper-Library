@@ -1,4 +1,9 @@
+import { after } from "next/server";
+
+import { getErrorMessage } from "@/lib/errors";
 import { isPaperRating } from "@/lib/paper-ratings";
+import { refreshTelegramCard } from "@/lib/telegram/notify";
+import { setVerdictFromRating } from "@/lib/verdicts";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
@@ -46,19 +51,16 @@ export async function PATCH(
     );
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .update({
-      rating: body.rating ?? null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", id)
-    .select("*")
-    .maybeSingle();
+  let data: Awaited<ReturnType<typeof setVerdictFromRating>>;
 
-  if (error) {
+  try {
+    data = await setVerdictFromRating(supabase, id, body.rating ?? null, "web");
+  } catch (error) {
     return Response.json(
-      { error: "The paper could not be updated.", details: error.message },
+      {
+        error: "The paper could not be updated.",
+        details: getErrorMessage(error, "Unknown error."),
+      },
       { status: 500 },
     );
   }
@@ -66,6 +68,10 @@ export async function PATCH(
   if (!data) {
     return Response.json({ error: "Paper not found." }, { status: 404 });
   }
+
+  // The card in Telegram shows the same decision. It is brought up to date
+  // after the answer, so Telegram never slows the app down.
+  after(() => refreshTelegramCard(supabase, id));
 
   await logAdminAuditEvent(supabase, request, {
     action: "paper_rating_updated",

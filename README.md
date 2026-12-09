@@ -2,7 +2,7 @@
 
 Sort papers before they rot in your inbox.
 
-ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, has a model read each one, sends one email report per paper, and keeps the whole triage loop visible in a clean ops view.
+ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, has a model read each one, sends each one to Telegram as a card to decide on with one tap, and keeps the whole triage loop visible in a clean ops view.
 
 ![ArXiv Sieve screenshot](public/screenshot.webp)
 
@@ -16,10 +16,10 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Reads each paper with Claude and writes a brief in four sections: the verdict, a short summary, what the paper adds, and two projects worth trying. Each section also comes in plain English. A second tab holds the claims with their evidence, the method, reasons for doubt and what to read in ten minutes.
 - Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this verdict.
 - Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
-- Sends one Resend report email per paper with signed verdict links.
+- Sends each new paper to your Telegram chat as a card with Save, Skip and Later (see Telegram). Until a chat is connected, it sends one Resend report email per paper with signed verdict links.
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
 - Lets the curator rate papers, save project ideas, delete/re-analyze/retry papers, and resend failed report emails.
-- Keeps `/api/papers` public while all write actions require the curator passphrase cookie.
+- Keeps `/api/papers` public while all write actions require the curator passphrase cookie. Visitors get the briefs; verdicts, relevance notes and processing details go to the curator only.
 - Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, report email status, and curator actions.
 - Adds paper, project, author, and model views with search, filters, grid/list modes, and lightweight ranking.
 - Ships a lightweight PWA manifest so the existing mobile web flow can evolve toward web push before any native app work.
@@ -39,7 +39,8 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - **Curator mode:** one passphrase unlocks write operations.
 - **Queue runner:** manual Summarize clears all ready jobs; automatic post-ingest processing stays intentionally small.
 - **Activity/Ops:** clickable issue tiles explain what is blocked and provide actions like opening papers or resending report emails.
-- **Email loop:** report emails include signed verdict links, so ratings can be changed from email without logging in.
+- **Telegram loop:** each paper arrives as a card and is decided with one tap, without opening a browser.
+- **Email fallback:** until a Telegram chat is connected, report emails include signed verdict links, so ratings can be changed from email without logging in.
 
 ## Local Setup
 
@@ -59,10 +60,11 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - admin-only routes require `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`
 - Apps Script uses `EMAIL_INGEST_SECRET`
 - signed email verdict buttons use `EMAIL_ACTION_SECRET`
+- `TELEGRAM_BOT_TOKEN` is the bot's token from @BotFather (see Telegram)
 - the local Chrome extension uses `EXTENSION_API_SECRET`
-- `CRON_SECRET` opens `/api/jobs/process` to the scheduled callers (see Processing)
+- `CRON_SECRET` opens `/api/jobs/process` and `/api/cron/daily` to the scheduled callers (see Processing)
 - `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds Gemini as a second reader; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
-- `APP_BASE_URL` must be the deployed URL in production so email links point to the right app
+- `APP_BASE_URL` must be the deployed URL in production so links in emails and Telegram cards point to the right app
 - Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
 
 ## Processing
@@ -193,10 +195,63 @@ The schema lives in `supabase/migrations/` (see `supabase/README.md` for the wor
 - `gmail_ingested_messages`
 - `saved_project_ideas`
 - `paper_generation_runs`, one row per model call
-- `app_settings`, which holds the interest profile
+- `app_settings`, which holds the interest profile and the Telegram connection
 - `papers_public`, a view with the columns a visitor may see
+- `telegram_updates`, the updates Telegram has delivered, so that none is handled twice
 - login rate-limit/audit tables
 - `admin_audit_events`, currently used as the append-only activity log
+
+## Telegram
+
+A verdict is one of two decisions, **Save** or **Skip**. **Later** leaves the
+paper undecided and takes it out of the queue for seven days. `lib/verdicts.ts`
+is the only place that writes a verdict, for the web app, the email links, the
+extension and the bot. The four ratings of the current interface are kept next
+to it: "Save" and "Reading stack" save, "Toss" skips, and a paper on the
+"Maybe pile" waits for a decision.
+
+Setting it up:
+
+1. Create a bot with @BotFather in Telegram and put its token into
+   `TELEGRAM_BOT_TOKEN` (Production only), then deploy.
+2. Unlock curator mode, open `/profile` and press **Connect Telegram**. The app
+   points the bot at `/api/telegram/webhook` and shows a link to the bot.
+3. Open the link and press Start. The link carries a code that works once, for
+   15 minutes. From then on the bot talks to that chat and to no other.
+
+What arrives:
+
+- **A card per paper**, minutes after it was added: the label and score, why it
+  matters to you, the short summary, one piece of evidence and one doubt, with
+  the buttons Save, Skip, Later, Details, Plain English, PDF and Open. A tap
+  collapses the card to one line with Undo and Next. Between 22:00 and 07:00
+  (Zurich) cards arrive without a sound.
+- **Likely skips together.** A paper Claude would skip gets no card. Once a day
+  (`/api/cron/daily`, 16:00 UTC) the new ones arrive as one list with a single
+  "Skip all" button, which skips exactly the papers that list names. A list
+  names at most twelve; the rest come with the next one. A paper you have put
+  on the Maybe pile is never part of a list.
+- **Nothing else unasked.** Papers that were waiting before the chat was
+  connected only come up when you ask.
+
+What you can send:
+
+- `/next`: the waiting paper with the highest score, the oldest first among
+  equals
+- `/skips`: the waiting likely skips in one list, twelve at a time
+- `/status`: how many papers wait, are saved, skipped or put off
+- an arXiv or Scholar Inbox link, or a bare arXiv number: the paper is added
+  and saved, and its card follows when it has been read
+
+The webhook answers 401 unless the request carries the secret Telegram was
+given at registration (derived from the bot token, so there is no second
+secret to store). Messages and button presses from any other chat are ignored
+without an answer. An update that Telegram delivers twice is handled once.
+Verdicts given with "Skip all" are marked as such (`telegram_bulk`).
+
+If Telegram refuses a card, the paper is reported by email instead, and the
+refusal is in the activity log. A button press that fails halfway is not
+repeated by itself: the card stays as it was, and a second tap does it.
 
 ## Gmail Ingest
 
@@ -222,7 +277,7 @@ toolbar popup fallback for Chrome PDF viewer pages.
 ## Intentional Non-Features
 
 - Scholar Inbox rating sync is not implemented yet because there is no stable public rating-write API. The practical fallback is to open Scholar Inbox links manually when you want to update recommendation training there.
-- Native iPhone/Apple Watch notifications are deferred. The next reasonable mobile step is web push for an installed PWA, keeping email verdict links as the reliable baseline.
+- Native iPhone/Apple Watch notifications are deferred: Telegram delivers the cards to phone and watch.
 
 ## Quality Checks
 

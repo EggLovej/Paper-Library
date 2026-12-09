@@ -2,6 +2,7 @@ import { missingSupabaseResponse } from "@/lib/api/responses";
 import { isAdminRequest, unauthorizedResponse } from "@/lib/auth/admin";
 import { redactSensitiveUrl } from "@/lib/redact";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getTelegramTarget } from "@/lib/telegram/notify";
 
 export const runtime = "nodejs";
 
@@ -115,7 +116,7 @@ const JOB_COLUMNS = `
 `;
 
 const REPORT_COLUMNS =
-  "id, arxiv_id, title, processing_status, processing_model, report_email_sent_at, report_email_error, created_at, updated_at";
+  "id, arxiv_id, title, processing_status, processing_model, report_email_sent_at, report_email_error, telegram_sent_at, created_at, updated_at";
 
 const AUDIT_COLUMNS =
   "id, action, resource_type, resource_id, metadata, ip_address, user_agent, created_at";
@@ -297,12 +298,20 @@ export async function GET(request: Request) {
   const emailErrors = emailReports.filter(
     (report) => report.report_email_error,
   ).length;
-  const reportsWaiting = emailReports.filter(
-    (report) =>
-      report.processing_status === "completed" &&
-      !report.report_email_sent_at &&
-      !report.report_email_error,
-  ).length;
+  // With a Telegram chat connected, papers are announced there, and a paper
+  // without a report email is as it should be.
+  const reportChannel = (await getTelegramTarget(supabase))
+    ? ("telegram" as const)
+    : ("email" as const);
+  const reportsWaiting =
+    reportChannel === "telegram"
+      ? 0
+      : emailReports.filter(
+          (report) =>
+            report.processing_status === "completed" &&
+            !report.report_email_sent_at &&
+            !report.report_email_error,
+        ).length;
 
   return Response.json({
     summary: {
@@ -313,6 +322,7 @@ export async function GET(request: Request) {
       failedIngests,
       emailErrors,
       reportsWaiting,
+      reportChannel,
       openIssueCount: failedIngests + failedJobs + emailErrors + reportsWaiting,
     },
     ingestedMessages,

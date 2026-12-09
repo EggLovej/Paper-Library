@@ -62,6 +62,9 @@ export type Paper = {
   summary_prior_work_delta_caveman?: string | null;
   summary_project_ideas?: string[] | null;
   rating?: string | null;
+  // Set by "Later" in Telegram: the paper waits again after this moment.
+  // Sent to the signed-in owner only, like the rating.
+  snoozed_until?: string | null;
   processing_status?: string | null;
   processing_error?: string | null;
   processing_model?: string | null;
@@ -81,6 +84,9 @@ export type ActivitySummary = {
   failedIngests: number;
   emailErrors: number;
   reportsWaiting: number;
+  // Where new papers are announced: by email until a Telegram chat is
+  // connected.
+  reportChannel?: "email" | "telegram";
   openIssueCount: number;
 };
 
@@ -118,6 +124,7 @@ export type ActivityEmailReport = Pick<
 > & {
   report_email_sent_at?: string | null;
   report_email_error?: string | null;
+  telegram_sent_at?: string | null;
   created_at: string;
   updated_at?: string | null;
 };

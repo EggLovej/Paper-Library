@@ -195,13 +195,15 @@ export function PaperDetailPanel({
             <div className="min-w-0">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <StatusPill status={paper.processing_status} />
-                <span
-                  className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${getRatingClasses(
-                    paper.rating,
-                  )}`}
-                >
-                  {formatLabel(paper.rating)}
-                </span>
+                {isAdmin ? (
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${getRatingClasses(
+                      paper.rating,
+                    )}`}
+                  >
+                    {formatLabel(paper.rating)}
+                  </span>
+                ) : null}
                 <span className="rounded-full bg-[var(--desk-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--desk-muted)] ring-1 ring-inset ring-[var(--desk-border)]">
                   {paper.arxiv_id}
                 </span>
@@ -492,6 +494,7 @@ export function PaperDetailPanel({
             ) : null}
             {activeTab === "details" ? (
               <DossierDetails
+                isAdmin={isAdmin}
                 paper={paper}
                 source={source}
                 analyzedBy={views.map((view) => view.label)}
@@ -609,10 +612,12 @@ function ProjectIdeas({
 }
 
 function DossierDetails({
+  isAdmin,
   paper,
   source,
   analyzedBy,
 }: {
+  isAdmin: boolean;
   paper: Paper;
   source: string;
   analyzedBy: string[];
@@ -621,8 +626,13 @@ function DossierDetails({
     { label: "Added", value: formatDate(paper.created_at) },
     { label: "Source", value: source },
     { label: "Source ID", value: paper.source_paper_id ?? paper.arxiv_id },
-    { label: "Job Status", value: formatLabel(paper.latest_job?.status) },
-    { label: "Tries", value: getDetailRetryLabel(paper) },
+    // How the processing went is shown to the owner only.
+    ...(isAdmin
+      ? [
+          { label: "Job Status", value: formatLabel(paper.latest_job?.status) },
+          { label: "Tries", value: getDetailRetryLabel(paper) },
+        ]
+      : []),
     {
       label: "Analyzed by",
       value:

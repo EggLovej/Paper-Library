@@ -3,12 +3,15 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { ProfileEditor } from "@/components/profile/profile-editor";
+import { TelegramConnection } from "@/components/profile/telegram-connection";
 import {
   MAX_PROFILE_LENGTH,
   loadInterestProfile,
 } from "@/lib/analysis/profile";
 import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/auth/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { isTelegramConfigured } from "@/lib/telegram/client";
+import { loadTelegramConnection } from "@/lib/telegram/connection";
 
 export const metadata: Metadata = {
   title: "Interest profile · ArXiv Sieve",
@@ -23,6 +26,7 @@ export default async function ProfilePage() {
   );
   const supabase = isAdmin ? createSupabaseServerClient() : null;
   const profile = supabase ? await loadInterestProfile(supabase) : null;
+  const telegram = supabase ? await loadTelegramConnection(supabase) : null;
 
   return (
     <main className="mx-auto w-full max-w-2xl px-5 py-10">
@@ -45,6 +49,13 @@ export default async function ProfilePage() {
           <ProfileEditor
             initialStatement={profile?.statement ?? ""}
             maxLength={MAX_PROFILE_LENGTH}
+          />
+          <TelegramConnection
+            initialStatus={{
+              configured: isTelegramConfigured(),
+              connected: telegram?.chatId != null,
+              botUsername: telegram?.botUsername ?? null,
+            }}
           />
         </>
       ) : (
