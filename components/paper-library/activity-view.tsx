@@ -541,7 +541,8 @@ function buildActivityInsight(
     .filter(
       (report) =>
         Boolean(report.report_email_error) ||
-        (report.processing_status === "completed" &&
+        (activity.summary.reportChannel !== "telegram" &&
+          report.processing_status === "completed" &&
           !report.report_email_sent_at),
     )
     .map(reportToInsightItem);
@@ -1581,6 +1582,10 @@ function getReportStatus(report: ActivityEmailReport): {
 
   if (report.report_email_sent_at) {
     return { label: "Email sent", tone: "good" };
+  }
+
+  if (report.telegram_sent_at) {
+    return { label: "In Telegram", tone: "good" };
   }
 
   if (report.processing_status === "completed") {

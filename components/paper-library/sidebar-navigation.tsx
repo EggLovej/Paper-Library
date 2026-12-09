@@ -2,16 +2,26 @@ import Image from "next/image";
 
 import type { PaperCounts, ViewMode } from "./types";
 
+// The views that sort papers by the owner's verdicts. Verdicts are private,
+// so a visitor is not offered them.
+export const OWNER_VIEWS: readonly ViewMode[] = [
+  "inbox",
+  "reading_stack",
+  "toss_pile",
+];
+
 export function SidebarNavigation({
+  isAdmin,
   viewMode,
   onViewModeChange,
   paperCounts,
 }: {
+  isAdmin: boolean;
   viewMode: ViewMode;
   onViewModeChange: (viewMode: ViewMode) => void;
   paperCounts: PaperCounts;
 }) {
-  const mainItems: Array<{
+  const allItems: Array<{
     value: ViewMode;
     label: string;
     count: number;
@@ -29,6 +39,9 @@ export function SidebarNavigation({
     { value: "models", label: "Models", count: paperCounts.models },
     { value: "activity", label: "Activity", count: paperCounts.activity },
   ];
+  const mainItems = isAdmin
+    ? allItems
+    : allItems.filter((item) => !OWNER_VIEWS.includes(item.value));
 
   return (
     <aside className="rounded-xl border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4 shadow-sm lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)] lg:overflow-y-auto">

@@ -17,7 +17,8 @@ export type ExternalService =
   | "scholar_inbox"
   | "gemini"
   | "anthropic"
-  | "resend";
+  | "resend"
+  | "telegram";
 
 const SERVICE_LABELS: Record<ExternalService, string> = {
   arxiv: "arXiv",
@@ -25,6 +26,7 @@ const SERVICE_LABELS: Record<ExternalService, string> = {
   gemini: "Gemini",
   anthropic: "Claude",
   resend: "Resend",
+  telegram: "Telegram",
 };
 
 type ExternalRequestErrorOptions = {

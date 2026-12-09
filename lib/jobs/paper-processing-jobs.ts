@@ -14,6 +14,7 @@ import {
 } from "@/lib/paper-processing-errors";
 import type { Database } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
+import { announcePaper, isTelegramRefusal } from "@/lib/telegram/notify";
 
 type ClaimedPaperProcessingJob =
   Database["public"]["Functions"]["claim_next_paper_processing_job"]["Returns"][number];
@@ -315,7 +316,35 @@ async function processClaimedJob(
   };
   const notifyStep = {
     name: STEP_NOTIFY,
-    run: () => sendPaperReport(supabase, job.paper_id),
+    // A card in Telegram. Until a chat is connected, the report email.
+    run: async () => {
+      let announced = false;
+
+      try {
+        announced =
+          (await announcePaper(supabase, job.paper_id)) !== "not_connected";
+      } catch (error) {
+        if (!isTelegramRefusal(error)) {
+          throw error;
+        }
+
+        // Telegram would refuse this card again, so the paper is reported
+        // by email instead of not at all.
+        await logSystemAuditEvent(supabase, {
+          action: "paper_telegram_card_refused",
+          resourceType: "paper",
+          resourceId: job.paper_id,
+          metadata: {
+            source: "queue_runner",
+            error: getErrorMessage(error, "Telegram refused the card."),
+          },
+        });
+      }
+
+      if (!announced) {
+        await sendPaperReport(supabase, job.paper_id);
+      }
+    },
   };
   const stepsResult = await runJobSteps({
     completedSteps,

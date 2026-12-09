@@ -75,10 +75,20 @@ export function getPaperTitle(paper: Paper) {
   return paper.title || `arXiv ${paper.arxiv_id}`;
 }
 
+// A paper put off with "Later" stays out of the inbox until its day comes.
+function isPutOff(paper: Paper) {
+  return (
+    Boolean(paper.snoozed_until) &&
+    new Date(paper.snoozed_until as string).getTime() > Date.now()
+  );
+}
+
 export function isInboxPaper(paper: Paper) {
   return (
     paper.processing_status === "failed" ||
-    (paper.processing_status === "completed" && !paper.rating)
+    (paper.processing_status === "completed" &&
+      !paper.rating &&
+      !isPutOff(paper))
   );
 }
 
@@ -146,12 +156,9 @@ export function getJobAttemptsLabel(job?: PaperProcessingJob | null) {
 export function getJobSummaryLabel(paper: Paper) {
   const job = paper.latest_job;
 
-  if (paper.processing_status === "pending") {
+  // Visitors are not told how the processing is going.
+  if (paper.processing_status === "pending" || !job) {
     return "";
-  }
-
-  if (!job) {
-    return "No job";
   }
 
   return `${formatLabel(job.status)} · ${getJobAttemptsLabel(job)}`;

@@ -334,6 +334,7 @@ export type Database = {
           relevance_score: number | null
           report_email_error: string | null
           report_email_sent_at: string | null
+          snoozed_until: string | null
           source: string | null
           source_message_id: string | null
           source_paper_id: string | null
@@ -348,9 +349,14 @@ export type Database = {
           summary_prior_work_delta_easy: string | null
           summary_project_ideas: string[] | null
           tags: string[]
+          telegram_message_id: number | null
+          telegram_sent_at: string | null
           title: string | null
           updated_at: string
           url: string
+          verdict: string | null
+          verdict_at: string | null
+          verdict_source: string | null
         }
         Insert: {
           abstract?: string | null
@@ -370,6 +376,7 @@ export type Database = {
           relevance_score?: number | null
           report_email_error?: string | null
           report_email_sent_at?: string | null
+          snoozed_until?: string | null
           source?: string | null
           source_message_id?: string | null
           source_paper_id?: string | null
@@ -384,9 +391,14 @@ export type Database = {
           summary_prior_work_delta_easy?: string | null
           summary_project_ideas?: string[] | null
           tags?: string[]
+          telegram_message_id?: number | null
+          telegram_sent_at?: string | null
           title?: string | null
           updated_at?: string
           url: string
+          verdict?: string | null
+          verdict_at?: string | null
+          verdict_source?: string | null
         }
         Update: {
           abstract?: string | null
@@ -406,6 +418,7 @@ export type Database = {
           relevance_score?: number | null
           report_email_error?: string | null
           report_email_sent_at?: string | null
+          snoozed_until?: string | null
           source?: string | null
           source_message_id?: string | null
           source_paper_id?: string | null
@@ -420,9 +433,14 @@ export type Database = {
           summary_prior_work_delta_easy?: string | null
           summary_project_ideas?: string[] | null
           tags?: string[]
+          telegram_message_id?: number | null
+          telegram_sent_at?: string | null
           title?: string | null
           updated_at?: string
           url?: string
+          verdict?: string | null
+          verdict_at?: string | null
+          verdict_source?: string | null
         }
         Relationships: []
       }
@@ -471,6 +489,21 @@ export type Database = {
           },
         ]
       }
+      telegram_updates: {
+        Row: {
+          received_at: string
+          update_id: number
+        }
+        Insert: {
+          received_at?: string
+          update_id: number
+        }
+        Update: {
+          received_at?: string
+          update_id?: number
+        }
+        Relationships: []
+      }
     }
     Views: {
       papers_public: {
@@ -483,7 +516,6 @@ export type Database = {
           id: string | null
           processing_model: string | null
           processing_status: string | null
-          rating: string | null
           summary_contributions: string | null
           summary_contributions_caveman: string | null
           summary_contributions_easy: string | null
@@ -507,7 +539,6 @@ export type Database = {
           id?: string | null
           processing_model?: string | null
           processing_status?: string | null
-          rating?: string | null
           summary_contributions?: string | null
           summary_contributions_caveman?: string | null
           summary_contributions_easy?: string | null
@@ -531,7 +562,6 @@ export type Database = {
           id?: string | null
           processing_model?: string | null
           processing_status?: string | null
-          rating?: string | null
           summary_contributions?: string | null
           summary_contributions_caveman?: string | null
           summary_contributions_easy?: string | null

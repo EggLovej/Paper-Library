@@ -67,6 +67,11 @@ const ADMIN_PAPER_COLUMNS = [
   "summary_prior_work_delta_caveman",
   "summary_project_ideas",
   "rating",
+  "verdict",
+  "verdict_at",
+  "verdict_source",
+  "snoozed_until",
+  "telegram_sent_at",
   "processing_status",
   "processing_model",
   "processing_error",
@@ -78,10 +83,9 @@ const ADMIN_PAPER_COLUMNS = [
   "created_at",
 ].join(", ");
 
-const PUBLIC_JOB_COLUMNS =
-  "id, paper_id, kind, model, status, attempts, run_after, locked_at, completed_at, created_at, updated_at";
-
-const ADMIN_JOB_COLUMNS = `${PUBLIC_JOB_COLUMNS}, last_error`;
+// How a paper's processing is going is for the owner only.
+const JOB_COLUMNS =
+  "id, paper_id, kind, model, status, attempts, run_after, locked_at, completed_at, created_at, updated_at, last_error";
 
 export async function GET(request: Request) {
   const isAdmin = isAdminRequest(request);
@@ -118,10 +122,10 @@ export async function GET(request: Request) {
   const paperIds = papers.map((paper) => paper.id);
   const latestJobByPaperId = new Map<string, PaperProcessingJobRow>();
 
-  if (paperIds.length > 0) {
+  if (isAdmin && paperIds.length > 0) {
     const { data: jobs, error: jobsError } = await supabase
       .from("paper_processing_jobs")
-      .select(isAdmin ? ADMIN_JOB_COLUMNS : PUBLIC_JOB_COLUMNS)
+      .select(JOB_COLUMNS)
       .in("paper_id", paperIds)
       .order("created_at", { ascending: false })
       .returns<PaperProcessingJobRow[]>();
@@ -177,7 +181,9 @@ export async function GET(request: Request) {
       other_analyses: (analysesByPaperId.get(paper.id) ?? [])
         .filter((analysis) => analysis.model !== paper.processing_model)
         .map(({ model, brief, updated_at }) => ({ model, brief, updated_at })),
-      latest_job: latestJobByPaperId.get(paper.id) ?? null,
+      ...(isAdmin
+        ? { latest_job: latestJobByPaperId.get(paper.id) ?? null }
+        : {}),
     })),
     // The models the owner can have a paper analysed with.
     ...(isAdmin ? { models: listAnalysisModels() } : {}),

@@ -14,9 +14,9 @@ select columns_are(
     'summary_overview', 'summary_overview_easy', 'summary_overview_caveman',
     'summary_contributions', 'summary_contributions_easy', 'summary_contributions_caveman',
     'summary_prior_work_delta', 'summary_prior_work_delta_easy', 'summary_prior_work_delta_caveman',
-    'summary_project_ideas', 'rating', 'processing_status', 'processing_model', 'created_at'
+    'summary_project_ideas', 'processing_status', 'processing_model', 'created_at'
   ],
-  'the public view shows the brief and nothing about relevance'
+  'the public view shows the brief and nothing about relevance or verdicts'
 );
 select ok(
   (select reloptions @> array['security_invoker=true'] from pg_class where oid = 'public.papers_public'::regclass),

@@ -1,10 +1,4 @@
-import {
-  formatDate,
-  formatLabel,
-  formatModelName,
-  getPaperTitle,
-  getRatingClasses,
-} from "./paper-ui";
+import { formatDate, formatModelName, getPaperTitle } from "./paper-ui";
 import { RatingPicker } from "./rating-picker";
 import { PaperStatusSummary } from "./status-pill";
 import type { Paper } from "./types";
@@ -39,7 +33,8 @@ export function PaperTable({
       <div className="hidden grid-cols-[minmax(0,1fr)_11rem_12rem_8rem_10rem] gap-3 px-4 text-xs font-semibold uppercase tracking-wide text-[var(--desk-muted)] lg:grid">
         <span>Paper</span>
         <span>Status</span>
-        <span>Verdict</span>
+        {/* Verdicts are the owner's own. */}
+        <span>{isAdmin ? "Verdict" : null}</span>
         <span>Added</span>
         <span>{isAdmin ? "Actions" : "Source"}</span>
       </div>
@@ -107,15 +102,7 @@ export function PaperTable({
                   label={`Verdict for ${displayTitle}`}
                   onChange={(rating) => onRatingChange(paper.id, rating)}
                 />
-              ) : (
-                <span
-                  className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${getRatingClasses(
-                    paper.rating,
-                  )}`}
-                >
-                  {formatLabel(paper.rating)}
-                </span>
-              )}
+              ) : null}
             </div>
 
             <div className="text-sm text-[var(--desk-muted)]">
