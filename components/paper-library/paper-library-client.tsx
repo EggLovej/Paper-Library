@@ -597,65 +597,6 @@ export function PaperLibraryClient() {
     }
   }
 
-  async function resendReportEmail(paperId: string) {
-    if (!isAdmin) {
-      return;
-    }
-
-    setPaperBusy(paperId, true);
-    setSubmitState({ status: "submitting" });
-
-    try {
-      const response = await fetch(
-        `/api/papers/${paperId}/report-email/resend`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        },
-      );
-      const result = (await response.json().catch(() => ({}))) as {
-        paper?: Partial<Paper> & { id: string };
-        error?: string;
-        details?: string;
-      };
-
-      if (!response.ok) {
-        setSubmitState({
-          status: "error",
-          message:
-            result.details ??
-            result.error ??
-            "The report email could not be resent.",
-        });
-        await loadActivity();
-        return;
-      }
-
-      if (result.paper) {
-        setPapersState((current) => ({
-          ...current,
-          papers: current.papers.map((paper) =>
-            paper.id === paperId ? { ...paper, ...result.paper } : paper,
-          ),
-        }));
-      }
-
-      setSubmitState({
-        status: "success",
-        message: "Report email sent.",
-      });
-      await Promise.all([loadPapers({ silent: true }), loadActivity()]);
-    } catch {
-      setSubmitState({
-        status: "error",
-        message: "Could not reach the email resend endpoint.",
-      });
-    } finally {
-      setPaperBusy(paperId, false);
-    }
-  }
-
   function toggleTheme() {
     setIsThemeChanging(true);
     setIsDarkMode((current) => !current);
@@ -1056,12 +997,8 @@ export function PaperLibraryClient() {
                     activityState={activityState}
                     papers={papersState.papers}
                     searchQuery={searchQuery}
-                    busyPaperIds={busyPaperIds}
                     onRefresh={() => void loadActivity()}
                     onOpenPaper={setSelectedPaperId}
-                    onResendReportEmail={(paperId) =>
-                      void resendReportEmail(paperId)
-                    }
                   />
                 ) : null}
 

@@ -63,7 +63,7 @@ export function getResultSummary({
   }
 
   if (viewMode === "activity") {
-    return "Ingest, queue, email, and admin signals";
+    return "Ingest, queue, Telegram, and admin signals";
   }
 
   return `${visiblePapersCount} shown of ${papersState.papers.length}`;

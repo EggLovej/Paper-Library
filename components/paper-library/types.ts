@@ -68,8 +68,6 @@ export type Paper = {
   processing_status?: string | null;
   processing_error?: string | null;
   processing_model?: string | null;
-  report_email_sent_at?: string | null;
-  report_email_error?: string | null;
   created_at?: string | null;
   source?: string | null;
   source_paper_id?: string | null;
@@ -82,11 +80,6 @@ export type ActivitySummary = {
   processingJobs: number;
   failedJobs: number;
   failedIngests: number;
-  emailErrors: number;
-  reportsWaiting: number;
-  // Where new papers are announced: by email until a Telegram chat is
-  // connected.
-  reportChannel?: "email" | "telegram";
   openIssueCount: number;
 };
 
@@ -107,17 +100,12 @@ export type ActivityJob = PaperProcessingJob & {
   arxiv_id: string;
   paper?: Pick<
     Paper,
-    | "id"
-    | "title"
-    | "arxiv_id"
-    | "processing_status"
-    | "processing_model"
-  > & {
-    report_email_sent_at?: string | null;
-    report_email_error?: string | null;
-  } | null;
+    "id" | "title" | "arxiv_id" | "processing_status" | "processing_model"
+  > | null;
 };
 
+// How a paper was announced: on a card or in a list in Telegram, or, before
+// that, by a report email.
 export type ActivityEmailReport = Pick<
   Paper,
   "id" | "arxiv_id" | "title" | "processing_status" | "processing_model"
