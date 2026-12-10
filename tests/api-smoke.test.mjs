@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
 import net from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -296,19 +295,6 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
   });
   assert.equal(savedProfile.status, 500);
   assert.match((await savedProfile.json()).error, /Supabase is not configured/i);
-
-  const resendReport = await fetch(
-    `${server.baseUrl}/api/papers/test-paper/report-email/resend`,
-    {
-      method: "POST",
-      headers: {
-        Cookie: cookie,
-        Origin: server.baseUrl,
-      },
-    },
-  );
-  assert.equal(resendReport.status, 500);
-  assert.match((await resendReport.json()).error, /Supabase is not configured/i);
 });
 
 test("configured API routes fail clearly when Supabase is missing", async (t) => {
@@ -413,16 +399,28 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
   );
 });
 
-test("signed email rating route records an email-link audit event", async () => {
-  const routeSource = await readFile(
-    "app/api/papers/[id]/rate/route.ts",
-    "utf8",
-  );
+test("a rating link from an old report email changes nothing and says where rating went", async (t) => {
+  const server = await startTestServer();
+  t.after(() => server.close());
 
-  assert.match(routeSource, /logAdminAuditEvent/);
-  assert.match(routeSource, /action:\s*"paper_rating_updated"/);
-  assert.match(routeSource, /resourceType:\s*"paper"/);
-  assert.match(routeSource, /source:\s*"email_link"/);
+  const link = await fetch(
+    `${server.baseUrl}/api/papers/11111111-2222-4333-8444-555555555555/rate?rating=interested&token=old`,
+  );
+  const page = await link.text();
+
+  assert.equal(link.status, 410);
+  assert.match(link.headers.get("content-type"), /text\/html/);
+  assert.match(page, /Rating has moved to Telegram/);
+  assert.match(page, /<a href="\/"[^>]*>Open the library<\/a>/);
+
+  const posted = await fetch(`${server.baseUrl}/api/papers/anything/rate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rating: "interested", token: "old" }),
+  });
+
+  assert.equal(posted.status, 410);
+  assert.match((await posted.json()).error, /no longer available/i);
 });
 
 test("the job runner answers only its secret", async (t) => {

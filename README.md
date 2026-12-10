@@ -16,11 +16,11 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Reads each paper with Claude and writes a brief in four sections: the verdict, a short summary, what the paper adds, and two projects worth trying. Each section also comes in plain English. A second tab holds the claims with their evidence, the method, reasons for doubt and what to read in ten minutes.
 - Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this verdict.
 - Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
-- Sends each new paper to your Telegram chat as a card with Save, Skip and Later (see Telegram). Until a chat is connected, it sends one Resend report email per paper with signed verdict links.
+- Sends each new paper to your Telegram chat as a card with Save, Skip and Later (see Telegram).
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
-- Lets the curator rate papers, save project ideas, delete/re-analyze/retry papers, and resend failed report emails.
+- Lets the curator rate papers, save project ideas, and delete, re-analyze or retry papers.
 - Keeps `/api/papers` public while all write actions require the curator passphrase cookie. Visitors get the briefs; verdicts, relevance notes and processing details go to the curator only.
-- Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, report email status, and curator actions.
+- Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, how each paper was announced, and curator actions.
 - Adds paper, project, author, and model views with search, filters, grid/list modes, and lightweight ranking.
 - Ships a lightweight PWA manifest so the existing mobile web flow can evolve toward web push before any native app work.
 
@@ -29,7 +29,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Next.js App Router
 - Supabase Postgres
 - Claude via `@anthropic-ai/sdk`, and Gemini via `@google/genai` as a second reader
-- Resend for report emails
+- Telegram Bot API for cards and verdicts
 - Vercel for hosting
 - Google Apps Script for Gmail polling
 
@@ -38,9 +38,8 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - **Public library:** anyone can browse papers.
 - **Curator mode:** one passphrase unlocks write operations.
 - **Queue runner:** manual Summarize clears all ready jobs; automatic post-ingest processing stays intentionally small.
-- **Activity/Ops:** clickable issue tiles explain what is blocked and provide actions like opening papers or resending report emails.
+- **Activity/Ops:** clickable issue tiles explain what is blocked and open the papers concerned.
 - **Telegram loop:** each paper arrives as a card and is decided with one tap, without opening a browser.
-- **Email fallback:** until a Telegram chat is connected, report emails include signed verdict links, so ratings can be changed from email without logging in.
 
 ## Local Setup
 
@@ -59,13 +58,11 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - public visitors can read `/api/papers`
 - admin-only routes require `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`
 - Apps Script uses `EMAIL_INGEST_SECRET`
-- signed email verdict buttons use `EMAIL_ACTION_SECRET`
 - `TELEGRAM_BOT_TOKEN` is the bot's token from @BotFather (see Telegram)
 - the local Chrome extension uses `EXTENSION_API_SECRET`
 - `CRON_SECRET` opens `/api/jobs/process` and `/api/cron/daily` to the scheduled callers (see Processing)
 - `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds Gemini as a second reader; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
-- `APP_BASE_URL` must be the deployed URL in production so links in emails and Telegram cards point to the right app
-- Resend requires a verified sender domain for `REPORT_EMAIL_FROM`
+- `APP_BASE_URL` must be the deployed URL in production so links in Telegram cards point to the right app
 
 ## Processing
 
@@ -155,9 +152,9 @@ selectable when its API key is set.
   another one adds an analysis and keeps the rest. **Analysis by** in the paper
   view switches between them.
 - One analysis is the paper's primary one: the default model's when there is
-  one, otherwise the first. Search, tags, the report email and the relevance
+  one, otherwise the first. Search, tags, the Telegram card and the relevance
   note use it. The relevance note is always written by Claude.
-- Analyzing again sends no report email. If it fails, the paper keeps what it
+- Analyzing again sends no new card. If it fails, the paper keeps what it
   had and shows the error.
 - Papers from before briefs existed keep their old summary as **Earlier
   summary** next to newer analyses. Gemini 2.5 Flash wrote it. Google retired
@@ -184,7 +181,7 @@ node --experimental-strip-types --env-file=.env.backfill scripts/backfill-briefs
 `plan` lists the papers and the estimated cost and changes nothing. `submit`
 sends them and remembers the batches in `.backfill/`. `collect` stores the
 finished briefs and queues the papers you have not rated yet for a relevance
-note. No email is sent for backfilled papers.
+note. Backfilled papers are not announced in Telegram.
 
 ## Database
 
@@ -205,8 +202,8 @@ The schema lives in `supabase/migrations/` (see `supabase/README.md` for the wor
 
 A verdict is one of two decisions, **Save** or **Skip**. **Later** leaves the
 paper undecided and takes it out of the queue for seven days. `lib/verdicts.ts`
-is the only place that writes a verdict, for the web app, the email links, the
-extension and the bot. The four ratings of the current interface are kept next
+is the only place that writes a verdict, for the web app, the extension and
+the bot. The four ratings of the current interface are kept next
 to it: "Save" and "Reading stack" save, "Toss" skips, and a paper on the
 "Maybe pile" waits for a decision.
 
@@ -249,9 +246,14 @@ secret to store). Messages and button presses from any other chat are ignored
 without an answer. An update that Telegram delivers twice is handled once.
 Verdicts given with "Skip all" are marked as such (`telegram_bulk`).
 
-If Telegram refuses a card, the paper is reported by email instead, and the
-refusal is in the activity log. A button press that fails halfway is not
-repeated by itself: the card stays as it was, and a second tap does it.
+If Telegram refuses a card, the paper's job ends as failed with Telegram's
+reason and shows up among the open issues; the paper itself stays readable
+and comes up on `/next`. While no chat is connected, new papers are not
+announced anywhere: they wait in the app. A button press that fails halfway
+is not repeated by itself: the card stays as it was, and a second tap does it.
+
+Report emails are no longer sent. A rating link from an old report email
+opens a page that says so and leads to the paper.
 
 ## Gmail Ingest
 

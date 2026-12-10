@@ -24,7 +24,6 @@ type ActivityStatus =
   | "completed"
   | "failed"
   | "sent"
-  | "waiting"
   | "error";
 
 type ActivityEvent = {
@@ -68,11 +67,6 @@ type ActivityInsightItem = {
   detail?: string | null;
   chips?: ActivityChip[];
   paperId?: string | null;
-  action?: {
-    label: string;
-    busyLabel: string;
-    kind: "resend_report_email";
-  };
 };
 
 const CATEGORY_OPTIONS: Array<{ value: ActivityCategory; label: string }> = [
@@ -89,8 +83,7 @@ const STATUS_OPTIONS: Array<{ value: ActivityStatus; label: string }> = [
   { value: "processing", label: "Processing" },
   { value: "completed", label: "Completed" },
   { value: "failed", label: "Failed" },
-  { value: "sent", label: "Sent" },
-  { value: "waiting", label: "Waiting" },
+  { value: "sent", label: "Announced" },
   { value: "error", label: "Error" },
 ];
 
@@ -101,8 +94,6 @@ export function ActivityView({
   searchQuery,
   onRefresh,
   onOpenPaper,
-  onResendReportEmail,
-  busyPaperIds,
 }: {
   isAdmin: boolean;
   activityState: ActivityState;
@@ -110,8 +101,6 @@ export function ActivityView({
   searchQuery: string;
   onRefresh: () => void;
   onOpenPaper: (paperId: string) => void;
-  onResendReportEmail: (paperId: string) => void;
-  busyPaperIds: Set<string>;
 }) {
   const [categoryFilter, setCategoryFilter] =
     useState<ActivityCategory>("all");
@@ -193,8 +182,6 @@ export function ActivityView({
           insight={focusedInsight}
           onClose={() => setSelectedInsight(null)}
           onOpenPaper={onOpenPaper}
-          onResendReportEmail={onResendReportEmail}
-          busyPaperIds={busyPaperIds}
         />
       ) : null}
 
@@ -290,7 +277,7 @@ function ActivitySummaryGrid({
       id: "open_issues",
       label: "Open issues",
       value: summary.openIssueCount,
-      detail: "Failures, email gaps, waiting reports",
+      detail: "Failed jobs and failed ingests",
       tone: summary.openIssueCount > 0 ? "bad" : "good",
     },
     {
@@ -374,14 +361,10 @@ function ActivityInsightPanel({
   insight,
   onClose,
   onOpenPaper,
-  onResendReportEmail,
-  busyPaperIds,
 }: {
   insight: ActivityInsight;
   onClose: () => void;
   onOpenPaper: (paperId: string) => void;
-  onResendReportEmail: (paperId: string) => void;
-  busyPaperIds: Set<string>;
 }) {
   return (
     <section className="rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4 shadow-sm">
@@ -460,18 +443,6 @@ function ActivityInsightPanel({
                 ) : null}
               </div>
               <div className="flex flex-wrap gap-2 lg:flex-col lg:items-end lg:self-start">
-                {item.action && item.paperId ? (
-                  <button
-                    type="button"
-                    onClick={() => onResendReportEmail(item.paperId!)}
-                    disabled={busyPaperIds.has(item.paperId)}
-                    className="min-h-9 rounded-md border border-[var(--desk-accent)] bg-[var(--desk-surface)] px-3 text-sm font-medium text-[var(--desk-accent)] transition hover:bg-[var(--desk-surface-2)] disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {busyPaperIds.has(item.paperId)
-                      ? item.action.busyLabel
-                      : item.action.label}
-                  </button>
-                ) : null}
                 {item.paperId ? (
                   <button
                     type="button"
@@ -537,23 +508,14 @@ function buildActivityInsight(
   const failedIngests = activity.ingestedMessages
     .filter((message) => message.status === "failed" || Boolean(message.error))
     .map(ingestToInsightItem);
-  const reportIssues = activity.emailReports
-    .filter(
-      (report) =>
-        Boolean(report.report_email_error) ||
-        (activity.summary.reportChannel !== "telegram" &&
-          report.processing_status === "completed" &&
-          !report.report_email_sent_at),
-    )
-    .map(reportToInsightItem);
 
   return {
     id,
     title: "Open Issues",
     description:
-      "The current debugging shortlist: failed jobs, failed Scholar Inbox ingests, email delivery errors, and completed papers whose report email has not been sent yet.",
+      "The current debugging shortlist: failed jobs and failed Scholar Inbox ingests. A job that failed while announcing a paper in Telegram is among them.",
     emptyMessage: "No open issues in the recent activity window.",
-    items: [...failedJobs, ...failedIngests, ...reportIssues],
+    items: [...failedJobs, ...failedIngests],
   };
 }
 
@@ -603,43 +565,6 @@ function ingestToInsightItem(
         className: neutralChipClasses(),
       },
     ],
-  };
-}
-
-function reportToInsightItem(
-  report: ActivityEmailReport,
-): ActivityInsightItem {
-  const status = getReportStatus(report);
-  const chips: ActivityChip[] = [
-    { label: `arXiv ${report.arxiv_id}`, className: neutralChipClasses() },
-  ];
-
-  if (report.processing_model) {
-    chips.push({
-      label: formatModelName(report.processing_model),
-      className: sourceChipClasses(),
-    });
-  }
-
-  return {
-    id: `report-insight-${report.id}`,
-    title: report.title ?? `arXiv ${report.arxiv_id}`,
-    subtitle: report.report_email_error
-      ? "Report email failed."
-      : "Summary is complete, but the report email has not been sent yet.",
-    status: status.label,
-    statusTone: status.tone,
-    detail: report.report_email_error,
-    chips,
-    paperId: report.id,
-    action:
-      report.report_email_error || !report.report_email_sent_at
-        ? {
-            label: report.report_email_error ? "Resend email" : "Send email",
-            busyLabel: "Sending",
-            kind: "resend_report_email",
-          }
-        : undefined,
   };
 }
 
@@ -783,7 +708,7 @@ function buildActivityEvents(activity: ActivityData, papers: Paper[]) {
   return [
     ...activity.jobs.map(jobToEvent),
     ...activity.ingestedMessages.map(ingestToEvent),
-    ...activity.emailReports.map(reportToEvent),
+    ...activity.emailReports.filter(wasAnnounced).map(reportToEvent),
     ...activity.auditEvents.map((event) => auditToEvent(event, paperById)),
   ].sort(
     (left, right) =>
@@ -888,13 +813,18 @@ function reportToEvent(report: ActivityEmailReport): ActivityEvent {
     id: `report-${report.id}`,
     category: "reports",
     title: report.title ?? `arXiv ${report.arxiv_id}`,
-    subtitle: "Email report delivery",
+    subtitle:
+      report.report_email_sent_at || report.report_email_error
+        ? "Report email, before Telegram"
+        : "Announced in Telegram",
     status: status.label,
     statusTone: status.tone,
     timestamp:
-      report.report_email_sent_at ?? report.updated_at ?? report.created_at,
+      report.report_email_sent_at ??
+      report.telegram_sent_at ??
+      report.updated_at ??
+      report.created_at,
     detail: report.report_email_error,
-    detailTone: report.report_email_error ? "bad" : undefined,
     chips,
     paperId: report.id,
     titleLinksToPaper: true,
@@ -1572,14 +1502,20 @@ function formatShortId(value: string) {
   return value.length > 12 ? `${value.slice(0, 8)}...` : value;
 }
 
+// A paper shows up among the reports once it was announced: on a card or in
+// a list in Telegram, or by a report email before Telegram replaced those.
+function wasAnnounced(report: ActivityEmailReport) {
+  return Boolean(
+    report.telegram_sent_at ||
+      report.report_email_sent_at ||
+      report.report_email_error,
+  );
+}
+
 function getReportStatus(report: ActivityEmailReport): {
   label: string;
   tone: ActivityEvent["statusTone"];
 } {
-  if (report.report_email_error) {
-    return { label: "Email error", tone: "bad" };
-  }
-
   if (report.report_email_sent_at) {
     return { label: "Email sent", tone: "good" };
   }
@@ -1588,11 +1524,8 @@ function getReportStatus(report: ActivityEmailReport): {
     return { label: "In Telegram", tone: "good" };
   }
 
-  if (report.processing_status === "completed") {
-    return { label: "Waiting", tone: "warn" };
-  }
-
-  return { label: formatLabel(report.processing_status), tone: "neutral" };
+  // Report emails are no longer sent, so an old failure needs no action.
+  return { label: "Email failed", tone: "neutral" };
 }
 
 function getStatusTone(status: string): ActivityEvent["statusTone"] {
@@ -1620,12 +1553,11 @@ function matchesStatusFilter(event: ActivityEvent, status: ActivityStatus) {
     return event.statusTone === "bad";
   }
 
+  // Announced: on a card or in a list in Telegram, or by an old report email.
   if (status === "sent") {
-    return event.status.toLowerCase().includes("sent");
-  }
+    const label = event.status.toLowerCase();
 
-  if (status === "waiting") {
-    return event.status.toLowerCase().includes("waiting");
+    return label.includes("sent") || label.includes("telegram");
   }
 
   return event.status.toLowerCase().includes(status);

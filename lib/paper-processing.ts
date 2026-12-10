@@ -22,12 +22,6 @@ import { recordAnalysisRun } from "./analysis/runs";
 import { StoredBriefSchema, type Brief } from "./analysis/schema";
 import { fetchArxivMetadata } from "./arxiv-metadata";
 import { downloadArxivPdf } from "./arxiv-pdf";
-import { logSystemAuditEvent } from "./auth/audit";
-import {
-  REPORT_PAPER_COLUMNS,
-  buildPaperReport,
-  sendPaperReportEmail,
-} from "./email/paper-report";
 import { getErrorMessage } from "./errors";
 import { formatModelName } from "./model-names";
 import {
@@ -425,102 +419,4 @@ export async function scorePaper(
   if (error) {
     throw new Error(error.message);
   }
-}
-
-// Step "notify": emails the report for a paper that has been read. It works
-// from what is stored, so it can run in a later attempt than the read.
-// Throws when the email could not be sent.
-export async function sendPaperReport(
-  supabase: SupabaseServerClient,
-  paperId: string,
-) {
-  const { data: paper, error: loadError } = await supabase
-    .from("papers")
-    .select(`${REPORT_PAPER_COLUMNS}, report_email_sent_at`)
-    .eq("id", paperId)
-    .maybeSingle();
-
-  if (loadError) {
-    throw new Error(loadError.message);
-  }
-
-  if (!paper) {
-    throw new PermanentPaperProcessingError(
-      "The report cannot be sent: the paper no longer exists.",
-    );
-  }
-
-  if (paper.report_email_sent_at) {
-    // An earlier attempt sent it and stopped before the step was recorded.
-    return;
-  }
-
-  const report = buildPaperReport(paper);
-
-  if (!report) {
-    throw new PermanentPaperProcessingError(
-      "The report cannot be sent: the paper has no stored summary.",
-    );
-  }
-
-  const auditMetadata = {
-    source: "queue_runner",
-    arxivId: paper.arxiv_id,
-    model: paper.processing_model,
-  };
-  let emailResult: Awaited<ReturnType<typeof sendPaperReportEmail>>;
-
-  try {
-    emailResult = await sendPaperReportEmail(report);
-  } catch (emailError) {
-    const emailErrorMessage = getErrorMessage(
-      emailError,
-      "Unknown email error.",
-    );
-
-    await supabase
-      .from("papers")
-      .update({
-        report_email_error: emailErrorMessage,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", paperId);
-
-    await logSystemAuditEvent(supabase, {
-      action: "paper_report_email_failed",
-      resourceType: "paper",
-      resourceId: paperId,
-      metadata: { ...auditMetadata, error: emailErrorMessage },
-    });
-
-    throw emailError;
-  }
-
-  if (emailResult.status !== "sent") {
-    await logSystemAuditEvent(supabase, {
-      action: "paper_report_email_skipped",
-      resourceType: "paper",
-      resourceId: paperId,
-      metadata: { ...auditMetadata, reason: "email_not_configured" },
-    });
-    return;
-  }
-
-  const sentAt = new Date().toISOString();
-
-  await supabase
-    .from("papers")
-    .update({
-      report_email_sent_at: sentAt,
-      report_email_error: null,
-      updated_at: sentAt,
-    })
-    .eq("id", paperId);
-
-  await logSystemAuditEvent(supabase, {
-    action: "paper_report_email_sent",
-    resourceType: "paper",
-    resourceId: paperId,
-    metadata: { ...auditMetadata, emailId: emailResult.id ?? null },
-  });
 }

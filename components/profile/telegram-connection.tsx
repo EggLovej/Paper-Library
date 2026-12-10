@@ -131,15 +131,15 @@ export function TelegramConnection({
         <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
           Not set up yet. Create a bot with @BotFather in Telegram, add its
           token to Vercel as <code>TELEGRAM_BOT_TOKEN</code> for Production,
-          and deploy again. Until then new papers are reported by email.
+          and deploy again. Until then new papers are not announced: they
+          wait in the app.
         </p>
       ) : status.connected ? (
         <>
           <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
             Connected
             {status.botUsername ? ` to @${status.botUsername}` : ""}. Each new
-            paper arrives there as a card with Save, Skip and Later. Report
-            emails are no longer sent.
+            paper arrives there as a card with Save, Skip and Later.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
@@ -156,8 +156,8 @@ export function TelegramConnection({
         <>
           <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
             Not connected. Connect your chat to get each new paper as a card
-            with Save, Skip and Later. Until then new papers are reported by
-            email.
+            with Save, Skip and Later. Until then new papers are not
+            announced: they wait in the app.
           </p>
           {pairing ? (
             <div className="mt-4 rounded-lg border border-[var(--desk-border)] bg-[var(--desk-surface)] p-4">

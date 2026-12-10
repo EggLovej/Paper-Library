@@ -1,7 +1,6 @@
 import { getAppBaseUrl } from "../app-url";
 import { logSystemAuditEvent } from "../auth/audit";
 import { getErrorMessage } from "../errors";
-import { ExternalRequestError } from "../external-request";
 import { PermanentPaperProcessingError } from "../paper-processing-errors";
 import type { SupabaseServerClient } from "../supabase/server";
 import { waitingFilter } from "../verdicts";
@@ -57,16 +56,6 @@ export async function getTelegramTarget(
     baseUrl: connection.appUrl ?? getAppBaseUrl(),
     connection,
   };
-}
-
-// True when Telegram itself turned a message down and would do so again:
-// a wrong token, a chat that blocked the bot, text it cannot read.
-export function isTelegramRefusal(error: unknown) {
-  return (
-    error instanceof ExternalRequestError &&
-    error.service === "telegram" &&
-    !error.retryable
-  );
 }
 
 export type AnnounceResult =

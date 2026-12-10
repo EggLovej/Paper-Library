@@ -2,8 +2,8 @@ import type { PaperRating } from "./paper-ratings.ts";
 import type { SupabaseServerClient } from "./supabase/server.ts";
 
 // The owner's decision about a paper, and the one place that writes it. The
-// web app, the links in old report emails and the Telegram bot all go through
-// here, so a paper cannot end up saved in one place and waiting in another.
+// web app, the browser extension and the Telegram bot all go through here, so
+// a paper cannot end up saved in one place and waiting in another.
 //
 // A paper waits for a decision until it is saved or skipped. "Later" leaves it
 // undecided and takes it out of the queue for a week.
@@ -24,7 +24,6 @@ export type VerdictSource =
   | "web"
   | "telegram"
   | "telegram_bulk"
-  | "email"
   | "extension";
 
 export const LATER_DAYS = 7;

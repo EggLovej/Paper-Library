@@ -78,8 +78,6 @@ const ADMIN_PAPER_COLUMNS = [
   "source",
   "source_paper_id",
   "source_message_id",
-  "report_email_sent_at",
-  "report_email_error",
   "created_at",
 ].join(", ");
 

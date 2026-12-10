@@ -2,7 +2,6 @@ import { missingSupabaseResponse } from "@/lib/api/responses";
 import { isAdminRequest, unauthorizedResponse } from "@/lib/auth/admin";
 import { redactSensitiveUrl } from "@/lib/redact";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { getTelegramTarget } from "@/lib/telegram/notify";
 
 export const runtime = "nodejs";
 
@@ -37,8 +36,6 @@ type ActivityJobRow = {
     arxiv_id: string;
     processing_status: string | null;
     processing_model: string | null;
-    report_email_sent_at: string | null;
-    report_email_error: string | null;
   } | null;
 };
 
@@ -50,6 +47,7 @@ type EmailReportRow = {
   processing_model: string | null;
   report_email_sent_at: string | null;
   report_email_error: string | null;
+  telegram_sent_at: string | null;
   created_at: string;
   updated_at: string | null;
 };
@@ -109,9 +107,7 @@ const JOB_COLUMNS = `
     title,
     arxiv_id,
     processing_status,
-    processing_model,
-    report_email_sent_at,
-    report_email_error
+    processing_model
   )
 `;
 
@@ -295,23 +291,6 @@ export async function GET(request: Request) {
     (message) => message.status === "failed",
   ).length;
   const failedJobs = jobs.filter((job) => job.status === "failed").length;
-  const emailErrors = emailReports.filter(
-    (report) => report.report_email_error,
-  ).length;
-  // With a Telegram chat connected, papers are announced there, and a paper
-  // without a report email is as it should be.
-  const reportChannel = (await getTelegramTarget(supabase))
-    ? ("telegram" as const)
-    : ("email" as const);
-  const reportsWaiting =
-    reportChannel === "telegram"
-      ? 0
-      : emailReports.filter(
-          (report) =>
-            report.processing_status === "completed" &&
-            !report.report_email_sent_at &&
-            !report.report_email_error,
-        ).length;
 
   return Response.json({
     summary: {
@@ -320,10 +299,7 @@ export async function GET(request: Request) {
       processingJobs: jobs.filter((job) => job.status === "processing").length,
       failedJobs,
       failedIngests,
-      emailErrors,
-      reportsWaiting,
-      reportChannel,
-      openIssueCount: failedIngests + failedJobs + emailErrors + reportsWaiting,
+      openIssueCount: failedIngests + failedJobs,
     },
     ingestedMessages,
     jobs,
