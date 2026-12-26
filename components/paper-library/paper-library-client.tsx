@@ -450,7 +450,9 @@ export function PaperLibraryClient() {
       return;
     }
 
-    const shouldDelete = window.confirm(`Toss "${title}" from the sieve?`);
+    const shouldDelete = window.confirm(
+      `Toss "${title}" from the sieve? It is deleted here, and Scholar Inbox is told you are not interested.`,
+    );
 
     if (!shouldDelete) {
       return;

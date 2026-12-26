@@ -105,12 +105,11 @@ export async function DELETE(
     return missingSupabaseResponse();
   }
 
-  const { data, error } = await supabase
-    .from("papers")
-    .delete()
-    .eq("id", id)
-    .select("id")
-    .maybeSingle();
+  // Tossing deletes the paper and notes a thumbs-down for Scholar Inbox in
+  // the same step, so the rating is owed even though the paper is gone.
+  const { data: tossed, error } = await supabase.rpc("toss_paper", {
+    p_paper_id: id,
+  });
 
   if (error) {
     return Response.json(
@@ -119,7 +118,7 @@ export async function DELETE(
     );
   }
 
-  if (!data) {
+  if (!tossed) {
     return Response.json({ error: "Paper not found." }, { status: 404 });
   }
 

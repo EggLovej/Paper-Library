@@ -491,6 +491,7 @@ export type Database = {
       }
       scholar_inbox_sync: {
         Row: {
+          arxiv_id: string | null
           attempts: number
           first_attempt_at: string | null
           last_error: string | null
@@ -499,12 +500,16 @@ export type Database = {
           send_after: string | null
           sent_at: string | null
           sent_rating: number | null
+          source_paper_id: string | null
           status: string
+          title: string | null
+          tossed_at: string | null
           updated_at: string
           wanted_at: string
           wanted_rating: number
         }
         Insert: {
+          arxiv_id?: string | null
           attempts?: number
           first_attempt_at?: string | null
           last_error?: string | null
@@ -513,12 +518,16 @@ export type Database = {
           send_after?: string | null
           sent_at?: string | null
           sent_rating?: number | null
+          source_paper_id?: string | null
           status?: string
+          title?: string | null
+          tossed_at?: string | null
           updated_at?: string
           wanted_at?: string
           wanted_rating: number
         }
         Update: {
+          arxiv_id?: string | null
           attempts?: number
           first_attempt_at?: string | null
           last_error?: string | null
@@ -527,27 +536,15 @@ export type Database = {
           send_after?: string | null
           sent_at?: string | null
           sent_rating?: number | null
+          source_paper_id?: string | null
           status?: string
+          title?: string | null
+          tossed_at?: string | null
           updated_at?: string
           wanted_at?: string
           wanted_rating?: number
         }
-        Relationships: [
-          {
-            foreignKeyName: "scholar_inbox_sync_paper_id_fkey"
-            columns: ["paper_id"]
-            isOneToOne: true
-            referencedRelation: "papers"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "scholar_inbox_sync_paper_id_fkey"
-            columns: ["paper_id"]
-            isOneToOne: true
-            referencedRelation: "papers_public"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       telegram_updates: {
         Row: {
@@ -655,6 +652,7 @@ export type Database = {
       claim_scholar_inbox_ratings: {
         Args: { p_lease?: string; p_limit?: number }
         Returns: {
+          arxiv_id: string | null
           attempts: number
           first_attempt_at: string | null
           last_error: string | null
@@ -663,7 +661,10 @@ export type Database = {
           send_after: string | null
           sent_at: string | null
           sent_rating: number | null
+          source_paper_id: string | null
           status: string
+          title: string | null
+          tossed_at: string | null
           updated_at: string
           wanted_at: string
           wanted_rating: number
@@ -688,6 +689,7 @@ export type Database = {
           p_scholar_paper_id?: string
         }
         Returns: {
+          arxiv_id: string | null
           attempts: number
           first_attempt_at: string | null
           last_error: string | null
@@ -696,7 +698,10 @@ export type Database = {
           send_after: string | null
           sent_at: string | null
           sent_rating: number | null
+          source_paper_id: string | null
           status: string
+          title: string | null
+          tossed_at: string | null
           updated_at: string
           wanted_at: string
           wanted_rating: number
@@ -720,6 +725,7 @@ export type Database = {
         }
         Returns: boolean
       }
+      toss_paper: { Args: { p_paper_id: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never
