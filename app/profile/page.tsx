@@ -3,12 +3,19 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { ProfileEditor } from "@/components/profile/profile-editor";
+import { ScholarInboxSync } from "@/components/profile/scholar-inbox-sync";
 import { TelegramConnection } from "@/components/profile/telegram-connection";
 import {
   MAX_PROFILE_LENGTH,
   loadInterestProfile,
 } from "@/lib/analysis/profile";
 import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/auth/admin";
+import { getErrorMessage } from "@/lib/errors";
+import {
+  getScholarInboxLoginKey,
+  getScholarInboxSyncMode,
+} from "@/lib/scholar-inbox/config";
+import { loadSyncOverview } from "@/lib/scholar-inbox/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isTelegramConfigured } from "@/lib/telegram/client";
 import { loadTelegramConnection } from "@/lib/telegram/connection";
@@ -27,6 +34,16 @@ export default async function ProfilePage() {
   const supabase = isAdmin ? createSupabaseServerClient() : null;
   const profile = supabase ? await loadInterestProfile(supabase) : null;
   const telegram = supabase ? await loadTelegramConnection(supabase) : null;
+  // The rest of the page does not depend on this section.
+  const scholarInbox = supabase
+    ? await loadSyncOverview(supabase).catch((error: unknown) => {
+        console.error("The Scholar Inbox sync could not be loaded", {
+          error: getErrorMessage(error, "Unknown error."),
+        });
+
+        return null;
+      })
+    : null;
 
   return (
     <main className="mx-auto w-full max-w-2xl px-5 py-10">
@@ -57,6 +74,15 @@ export default async function ProfilePage() {
               botUsername: telegram?.botUsername ?? null,
             }}
           />
+          {scholarInbox ? (
+            <ScholarInboxSync
+              initialOverview={{
+                mode: getScholarInboxSyncMode(),
+                loginKeySet: getScholarInboxLoginKey() !== null,
+                ...scholarInbox,
+              }}
+            />
+          ) : null}
         </>
       ) : (
         <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">

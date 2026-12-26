@@ -430,6 +430,7 @@ export function PaperLibraryClient() {
                 rating: updatedPaper.rating,
                 // A rating ends a "Later", so the paper is back in its view.
                 snoozed_until: updatedPaper.snoozed_until ?? null,
+                scholar_inbox: updatedPaper.scholar_inbox ?? null,
               }
             : paper,
         ),

@@ -1,4 +1,4 @@
-import { parseScholarInboxUrl } from "./scholar-inbox.ts";
+import { parseScholarInboxUrl } from "./scholar-inbox/resolve.ts";
 
 function decodeEmailHtml(text: string) {
   return text
