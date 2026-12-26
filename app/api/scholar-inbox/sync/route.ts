@@ -7,6 +7,7 @@ import { getErrorMessage } from "@/lib/errors";
 import {
   getScholarInboxLoginKey,
   getScholarInboxSyncMode,
+  scholarInboxSyncRunsHere,
 } from "@/lib/scholar-inbox/config";
 import { runScholarInboxSync } from "@/lib/scholar-inbox/run";
 import {
@@ -40,6 +41,9 @@ async function overviewResponse(
     mode: getScholarInboxSyncMode(),
     // Whether a login key is configured, never the key itself.
     loginKeySet: getScholarInboxLoginKey() !== null,
+    // False on a preview deployment and wherever the sync was not switched
+    // on for this copy of the app: the live site sends, this one does not.
+    runsHere: scholarInboxSyncRunsHere(),
     ...(await loadSyncOverview(supabase)),
     ...extra,
   });

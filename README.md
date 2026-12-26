@@ -270,6 +270,12 @@ neither does "Skip all" on the list of likely skips.
 - **The mode** is `SCHOLAR_INBOX_SYNC`: `off`, `dry_run` or `on`. A dry run
   records each rating it would send and sends none. An empty value means
   `dry_run`; a value that is none of the three means `off`.
+- **Where it runs.** Only the production deployment works through the queue.
+  A preview deployment never does, and the app on your own machine only when
+  `SCHOLAR_INBOX_SYNC` is set there. A copy of the app that shares the live
+  database but not its settings could otherwise settle a rating its own way,
+  and the live site would never send it. Verdicts given on such a copy are
+  still noted and sent by the live site.
 - **The login key** is `SCHOLAR_INBOX_SHA_KEY`: the `sha_key` from a link in
   a digest email, or the whole link. Set it in Vercel for Production only.
   It is a credential: the app reads it from the environment and never stores

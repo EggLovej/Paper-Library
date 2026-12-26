@@ -14,6 +14,7 @@ import { getErrorMessage } from "@/lib/errors";
 import {
   getScholarInboxLoginKey,
   getScholarInboxSyncMode,
+  scholarInboxSyncRunsHere,
 } from "@/lib/scholar-inbox/config";
 import { loadSyncOverview } from "@/lib/scholar-inbox/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -79,6 +80,7 @@ export default async function ProfilePage() {
               initialOverview={{
                 mode: getScholarInboxSyncMode(),
                 loginKeySet: getScholarInboxLoginKey() !== null,
+                runsHere: scholarInboxSyncRunsHere(),
                 ...scholarInbox,
               }}
             />

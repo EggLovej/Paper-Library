@@ -9,6 +9,8 @@ import type { SyncOverview } from "@/lib/scholar-inbox/store";
 type Overview = SyncOverview & {
   mode: ScholarInboxSyncMode;
   loginKeySet: boolean;
+  // Whether this copy of the app works through the queue itself.
+  runsHere: boolean;
 };
 
 type Activity =
@@ -101,17 +103,28 @@ export function ScholarInboxSync({
       <h2 className="font-serif text-2xl font-semibold text-[var(--desk-ink)]">
         Scholar Inbox
       </h2>
-      <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
-        {MODE_TEXT[overview.mode]}
-      </p>
-      <p className="mt-2 text-sm leading-6 text-[var(--desk-muted)]">
-        The mode is the variable <code>SCHOLAR_INBOX_SYNC</code> in Vercel
-        (<code>off</code>, <code>dry_run</code> or <code>on</code>).{" "}
-        {overview.loginKeySet
-          ? "A login key is set."
-          : "No login key is set yet: add SCHOLAR_INBOX_SHA_KEY for Production, with a link from a digest email as its value."}{" "}
-        Papers you skipped together with &quot;Skip all&quot; are never sent.
-      </p>
+      {overview.runsHere ? (
+        <>
+          <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
+            {MODE_TEXT[overview.mode]}
+          </p>
+          <p className="mt-2 text-sm leading-6 text-[var(--desk-muted)]">
+            The mode is the variable <code>SCHOLAR_INBOX_SYNC</code> in Vercel
+            (<code>off</code>, <code>dry_run</code> or <code>on</code>).{" "}
+            {overview.loginKeySet
+              ? "A login key is set."
+              : "No login key is set yet: add SCHOLAR_INBOX_SHA_KEY for Production, with a link from a digest email as its value."}{" "}
+            Papers you skipped together with &quot;Skip all&quot; are never
+            sent.
+          </p>
+        </>
+      ) : (
+        <p className="mt-3 text-base leading-7 text-[var(--desk-muted)]">
+          Ratings are sent by the live site only. This copy of the app (a
+          preview, or one on your own machine) notes your verdicts and leaves
+          the sending to it. Below is the queue as the live site sees it.
+        </p>
+      )}
 
       {overview.pausedAt ? (
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
@@ -138,7 +151,7 @@ export function ScholarInboxSync({
         </p>
       ) : null}
 
-      {overview.mode === "on" && overview.unsent > 0 ? (
+      {overview.runsHere && overview.mode === "on" && overview.unsent > 0 ? (
         <div className="mt-4">
           <button
             type="button"
@@ -164,7 +177,7 @@ export function ScholarInboxSync({
       ) : null}
 
       {/* A dry run has nothing to add for a verdict it has recorded already. */}
-      {overview.mode === "dry_run" && overview.older > 0 ? (
+      {overview.runsHere && overview.mode === "dry_run" && overview.older > 0 ? (
         <div className="mt-4">
           <button
             type="button"
