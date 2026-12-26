@@ -228,6 +228,7 @@ export function ScholarInboxSync({
                     {entry.title ?? `arXiv ${entry.arxiv_id}`}
                   </p>
                   <p className="text-sm leading-6 text-[var(--desk-muted)]">
+                    {entry.tossed ? "Tossed. " : ""}
                     {described
                       ? `${described.label}. ${described.detail}`
                       : `Asked for ${describeRating(entry.wanted_rating)}.`}

@@ -179,7 +179,14 @@ export function createSyncStore(
                 title: paper.title,
                 sourcePaperId: paper.source_paper_id,
               }
-            : null,
+            : // A tossed paper is deleted. Its row carries what finds it.
+              row.tossed_at !== null && row.arxiv_id !== null
+              ? {
+                  arxivId: row.arxiv_id,
+                  title: row.title,
+                  sourcePaperId: row.source_paper_id,
+                }
+              : null,
         };
       });
     },
@@ -315,8 +322,16 @@ export type SyncOverview = {
       paper_id: string;
       arxiv_id: string;
       title: string | null;
+      // The paper was tossed: it is deleted, and only its rating is left.
+      tossed: boolean;
     }
   >;
+};
+
+type SyncRowForOverview = SyncRowForPaper & {
+  tossed_at: string | null;
+  arxiv_id: string | null;
+  title: string | null;
 };
 
 const RECENT_RATINGS = 20;
@@ -324,18 +339,37 @@ const RECENT_RATINGS = 20;
 export async function loadSyncOverview(
   supabase: SupabaseServerClient,
 ): Promise<SyncOverview> {
-  const [state, syncByPaper, decided] = await Promise.all([
+  const [state, ratings, decided] = await Promise.all([
     loadSyncState(supabase),
-    loadSyncByPaper(supabase),
+    supabase
+      .from("scholar_inbox_sync")
+      .select(`${PAPER_SYNC_COLUMNS}, tossed_at, arxiv_id, title`)
+      .returns<SyncRowForOverview[]>(),
     supabase
       .from("papers")
       .select("id, arxiv_id, title, verdict_source")
       .not("verdict", "is", null),
   ]);
 
+  if (ratings.error) {
+    throw new Error(ratings.error.message);
+  }
+
   if (decided.error) {
     throw new Error(decided.error.message);
   }
+
+  const syncByPaper = new Map(
+    (ratings.data ?? []).map((row) => [row.paper_id, toPaperSyncInfo(row)]),
+  );
+  // Tossed papers are deleted: what is shown of them comes from their rating.
+  const tossedPapers = new Map(
+    (ratings.data ?? []).flatMap((row) =>
+      row.tossed_at !== null && row.arxiv_id !== null
+        ? [[row.paper_id, { arxiv_id: row.arxiv_id, title: row.title }] as const]
+        : [],
+    ),
+  );
 
   const counts: Record<SyncStatus, number> = {
     waiting: 0,
@@ -397,9 +431,12 @@ export async function loadSyncOverview(
     older,
     recent: recentIds.flatMap((paperId) => {
       const info = syncByPaper.get(paperId);
-      const paper = titles.get(paperId);
+      const kept = titles.get(paperId);
+      const paper = kept ?? tossedPapers.get(paperId);
 
-      return info && paper ? [{ ...info, paper_id: paperId, ...paper }] : [];
+      return info && paper
+        ? [{ ...info, paper_id: paperId, ...paper, tossed: !kept }]
+        : [];
     }),
   };
 }

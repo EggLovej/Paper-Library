@@ -294,6 +294,10 @@ neither does "Skip all" on the list of likely skips.
   view carries a chip such as "Sends in 8 min" or "Synced".
 - **Earlier verdicts** are sent only when you press the button for them on
   the profile page.
+- **Toss** deletes the paper and counts as a thumbs-down. The rating is kept
+  without the paper and sent ten minutes later like any other. A toss cannot
+  be undone, so the ten minutes do not take it back. Where Scholar Inbox
+  already has your thumbs-down, nothing is sent.
 
 The app talks to the endpoints Scholar Inbox's own website uses, signed in
 with your key. They are not a published API and can change. All of it sits
