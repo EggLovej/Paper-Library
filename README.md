@@ -17,6 +17,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this verdict.
 - Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
 - Sends each new paper to your Telegram chat as a card with Save, Skip and Later (see Telegram).
+- Passes your verdicts back to Scholar Inbox as thumbs-up and thumbs-down, ten minutes after you decide (see Scholar Inbox).
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
 - Lets the curator rate papers, save project ideas, and delete, re-analyze or retry papers.
 - Keeps `/api/papers` public while all write actions require the curator passphrase cookie. Visitors get the briefs; verdicts, relevance notes and processing details go to the curator only.
@@ -59,6 +60,7 @@ Create `.env.local` with the values from `.env.example`. The important split is:
 - admin-only routes require `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`
 - Apps Script uses `EMAIL_INGEST_SECRET`
 - `TELEGRAM_BOT_TOKEN` is the bot's token from @BotFather (see Telegram)
+- `SCHOLAR_INBOX_SYNC` and `SCHOLAR_INBOX_SHA_KEY` decide whether and as whom verdicts go back to Scholar Inbox (see Scholar Inbox)
 - the local Chrome extension uses `EXTENSION_API_SECRET`
 - `CRON_SECRET` opens `/api/jobs/process` and `/api/cron/daily` to the scheduled callers (see Processing)
 - `ANTHROPIC_API_KEY` lets Claude read papers and write the relevance notes; `GEMINI_API_KEY` adds Gemini as a second reader; `ANALYSIS_PROVIDER=gemini` makes Gemini read new papers in place of Claude (see Reading)
@@ -192,7 +194,8 @@ The schema lives in `supabase/migrations/` (see `supabase/README.md` for the wor
 - `gmail_ingested_messages`
 - `saved_project_ideas`
 - `paper_generation_runs`, one row per model call
-- `app_settings`, which holds the interest profile and the Telegram connection
+- `app_settings`, which holds the interest profile, the Telegram connection and whether the Scholar Inbox sync is paused
+- `scholar_inbox_sync`, one row per paper whose verdict is on its way to Scholar Inbox or has been sent
 - `papers_public`, a view with the columns a visitor may see
 - `telegram_updates`, the updates Telegram has delivered, so that none is handled twice
 - login rate-limit/audit tables
@@ -255,6 +258,42 @@ is not repeated by itself: the card stays as it was, and a second tap does it.
 Report emails are no longer sent. A rating link from an old report email
 opens a page that says so and leads to the paper.
 
+## Scholar Inbox
+
+A verdict you give for a single paper goes back to Scholar Inbox, so its
+recommendations learn from it: Save becomes a thumbs-up, Skip a thumbs-down,
+and taking a verdict back removes the rating. "Later" sends nothing, and
+neither does "Skip all" on the list of likely skips.
+
+- **Ten minutes.** A rating is sent ten minutes after the verdict. Undo
+  within that time and Scholar Inbox never hears of it.
+- **The mode** is `SCHOLAR_INBOX_SYNC`: `off`, `dry_run` or `on`. A dry run
+  records each rating it would send and sends none. An empty value means
+  `dry_run`; a value that is none of the three means `off`.
+- **The login key** is `SCHOLAR_INBOX_SHA_KEY`: the `sha_key` from a link in
+  a digest email, or the whole link. Set it in Vercel for Production only.
+  It is a credential: the app reads it from the environment and never stores
+  or logs it. With the key, a dry run also looks each paper up, which reads
+  from Scholar Inbox and changes nothing there.
+- **Finding the paper.** A paper from a digest is found through the digest's
+  own reference. A paper added by hand is searched for by title and accepted
+  only with the same arXiv id, or exactly the same title. Until it is found
+  it is looked for again for a week, then marked "Not found".
+- **When it fails.** A failed rating is tried again later. Five failed
+  requests in a row, or a login key that is turned down, pause the sync and
+  send one Telegram message. Verdicts are kept and go out after "Resume
+  sending" on the profile page. A verdict never waits for Scholar Inbox.
+- **Where to see it.** The profile page shows the mode, what waits, what was
+  sent and what failed, with "Try again" for single papers. A paper's detail
+  view carries a chip such as "Sends in 8 min" or "Synced".
+- **Earlier verdicts** are sent only when you press the button for them on
+  the profile page.
+
+The app talks to the endpoints Scholar Inbox's own website uses, signed in
+with your key. They are not a published API and can change. All of it sits
+behind one interface in `lib/scholar-inbox/client.ts`, so another transport
+(Scholar Inbox's official API, if it accepts ratings) can replace it.
+
 ## Gmail Ingest
 
 Copy `scripts/google_apps_script.gs` into Google Apps Script, set:
@@ -278,7 +317,6 @@ toolbar popup fallback for Chrome PDF viewer pages.
 
 ## Intentional Non-Features
 
-- Scholar Inbox rating sync is not implemented yet because there is no stable public rating-write API. The practical fallback is to open Scholar Inbox links manually when you want to update recommendation training there.
 - Native iPhone/Apple Watch notifications are deferred: Telegram delivers the cards to phone and watch.
 
 ## Quality Checks

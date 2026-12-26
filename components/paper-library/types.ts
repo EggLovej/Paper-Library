@@ -1,4 +1,5 @@
 import type { Brief } from "@/lib/analysis/schema";
+import type { PaperSyncInfo } from "@/lib/scholar-inbox/status";
 
 export type SubmitState =
   | { status: "idle" }
@@ -72,6 +73,9 @@ export type Paper = {
   source?: string | null;
   source_paper_id?: string | null;
   latest_job?: PaperProcessingJob | null;
+  // How the verdict stands at Scholar Inbox. Sent to the signed-in owner
+  // only; empty for a paper whose verdict was never on its way there.
+  scholar_inbox?: PaperSyncInfo | null;
 };
 
 export type ActivitySummary = {

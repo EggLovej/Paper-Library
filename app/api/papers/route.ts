@@ -6,6 +6,8 @@ import { listAnalysisModels } from "@/lib/analysis/models";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { isAdminRequest, requireAdminRequest } from "@/lib/auth/admin";
+import { getErrorMessage } from "@/lib/errors";
+import { loadSyncByPaper } from "@/lib/scholar-inbox/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -145,6 +147,20 @@ export async function GET(request: Request) {
     }
   }
 
+  // What Scholar Inbox was told about each paper, for the owner only. It is
+  // shown next to the papers; the list does not depend on it.
+  let syncByPaperId: Awaited<ReturnType<typeof loadSyncByPaper>> = new Map();
+
+  if (isAdmin) {
+    try {
+      syncByPaperId = await loadSyncByPaper(supabase);
+    } catch (syncError) {
+      console.error("The Scholar Inbox state of the papers could not be loaded", {
+        error: getErrorMessage(syncError, "Unknown error."),
+      });
+    }
+  }
+
   // A paper carries its primary analysis itself. The ones other models wrote
   // come along so the reader can switch between them. Like every brief they
   // are written without knowledge of the owner, so visitors may see them.
@@ -180,7 +196,10 @@ export async function GET(request: Request) {
         .filter((analysis) => analysis.model !== paper.processing_model)
         .map(({ model, brief, updated_at }) => ({ model, brief, updated_at })),
       ...(isAdmin
-        ? { latest_job: latestJobByPaperId.get(paper.id) ?? null }
+        ? {
+            latest_job: latestJobByPaperId.get(paper.id) ?? null,
+            scholar_inbox: syncByPaperId.get(paper.id) ?? null,
+          }
         : {}),
     })),
     // The models the owner can have a paper analysed with.

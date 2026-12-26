@@ -4,7 +4,7 @@ import { enqueuePaperProcessingJob } from "@/lib/jobs/paper-processing-jobs";
 import {
   parseScholarInboxUrl,
   resolveScholarInboxPaperUrl,
-} from "@/lib/scholar-inbox";
+} from "@/lib/scholar-inbox/resolve";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
 type ExistingPaper = {

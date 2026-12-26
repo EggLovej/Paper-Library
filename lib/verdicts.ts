@@ -19,7 +19,9 @@ export type Verdict = (typeof VERDICTS)[number];
 export type VerdictAction = Verdict | "later" | "clear";
 
 // "telegram_bulk" is "Skip all" on the list of likely skips. Scholar Inbox is
-// only told about papers that were decided one by one.
+// only told about papers that were decided one by one: a trigger on the
+// papers table notes the rating to send in the same statement that writes the
+// verdict (see the scholar_inbox_sync migration), so nothing here has to.
 export type VerdictSource =
   | "web"
   | "telegram"

@@ -10,7 +10,7 @@ import {
 import { PermanentPaperProcessingError } from "../lib/paper-processing-errors.ts";
 import { redactSensitiveUrl } from "../lib/redact.ts";
 import { extractScholarInboxPaperUrls } from "../lib/scholar-email.ts";
-import { findArxivUrlInApiBody } from "../lib/scholar-inbox.ts";
+import { findArxivUrlInApiBody } from "../lib/scholar-inbox/resolve.ts";
 
 const TOKEN = "0123456789abcdef0123456789abcdef";
 const link = (paperId) =>

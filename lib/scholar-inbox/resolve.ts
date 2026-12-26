@@ -1,11 +1,18 @@
-import { findArxivUrlInText, normalizeArxivUrl } from "./arxiv.ts";
+import { findArxivUrlInText, normalizeArxivUrl } from "../arxiv.ts";
 import {
   decodeExternalText,
   externalStatusError,
   fetchExternalResource,
-} from "./external-request.ts";
-import { PermanentPaperProcessingError } from "./paper-processing-errors.ts";
-import { redactSensitiveText, redactSensitiveUrl } from "./redact.ts";
+} from "../external-request.ts";
+import { PermanentPaperProcessingError } from "../paper-processing-errors.ts";
+import { redactSensitiveText, redactSensitiveUrl } from "../redact.ts";
+import {
+  SCHOLAR_INBOX_API_URL,
+  cookieHeaderFromResponse,
+  scholarInboxHeaders,
+} from "./session.ts";
+
+// Finds the arXiv paper behind a link from a Scholar Inbox digest.
 
 const SCHOLAR_INBOX_TIMEOUT_MS = 15_000;
 const SCHOLAR_INBOX_MAX_BYTES = 20 * 1024 * 1024;
@@ -122,29 +129,6 @@ export async function fetchScholarInboxPaperPage(rawUrl: string) {
   };
 }
 
-function cookieHeaderFromResponse(response: Response) {
-  const headers = response.headers as Headers & {
-    getSetCookie?: () => string[];
-  };
-  const setCookie =
-    typeof headers.getSetCookie === "function"
-      ? headers.getSetCookie()
-      : response.headers.get("set-cookie")?.split(/,(?=[^;,]+=)/) ?? [];
-
-  return setCookie.map((cookie) => cookie.split(";")[0]).join("; ");
-}
-
-function scholarInboxHeaders(extraHeaders: Record<string, string> = {}) {
-  return {
-    Accept: "application/json, text/plain, */*",
-    Origin: "https://www.scholar-inbox.com",
-    Referer: "https://www.scholar-inbox.com/",
-    "User-Agent": "PaperLibrary/0.1",
-    "X-Client-Fingerprint": "paper-library-server",
-    ...extraHeaders,
-  };
-}
-
 export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
   const parsed = parseScholarInboxUrl(rawUrl);
 
@@ -153,9 +137,7 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
   }
 
   const { response: loginResponse } = await fetchExternalResource(
-    `https://api.scholar-inbox.com/api/login/${encodeURIComponent(
-      parsed.shaKey,
-    )}/`,
+    `${SCHOLAR_INBOX_API_URL}/login/${encodeURIComponent(parsed.shaKey)}/`,
     {
       redirect: "follow",
       headers: scholarInboxHeaders(),
@@ -170,11 +152,11 @@ export async function fetchScholarInboxApiDataFromUrl(rawUrl: string) {
     : "digest";
   const apiUrl = isCacheFileName
     ? new URL(
-        `https://api.scholar-inbox.com/api/papers/${encodeURIComponent(
+        `${SCHOLAR_INBOX_API_URL}/papers/${encodeURIComponent(
           parsed.paperId.replace(/\.pdf$/i, ""),
         )}`,
       )
-    : new URL("https://api.scholar-inbox.com/api/");
+    : new URL(`${SCHOLAR_INBOX_API_URL}/`);
 
   if (!isCacheFileName) {
     if (parsed.date) {

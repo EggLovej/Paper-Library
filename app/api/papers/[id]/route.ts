@@ -7,6 +7,7 @@ import { setVerdictFromRating } from "@/lib/verdicts";
 import { invalidJsonResponse, missingSupabaseResponse } from "@/lib/api/responses";
 import { logAdminAuditEvent } from "@/lib/auth/audit";
 import { requireAdminRequest } from "@/lib/auth/admin";
+import { loadPaperSync } from "@/lib/scholar-inbox/store";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -80,7 +81,11 @@ export async function PATCH(
     metadata: { rating: data.rating ?? null, source: "app" },
   });
 
-  return Response.json({ paper: data });
+  // The verdict is saved whatever happens here: how it stands at Scholar
+  // Inbox is only shown next to it.
+  const scholarInbox = await loadPaperSync(supabase, id).catch(() => null);
+
+  return Response.json({ paper: { ...data, scholar_inbox: scholarInbox } });
 }
 
 export async function DELETE(

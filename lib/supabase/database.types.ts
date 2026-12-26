@@ -489,6 +489,66 @@ export type Database = {
           },
         ]
       }
+      scholar_inbox_sync: {
+        Row: {
+          attempts: number
+          first_attempt_at: string | null
+          last_error: string | null
+          paper_id: string
+          scholar_paper_id: string | null
+          send_after: string | null
+          sent_at: string | null
+          sent_rating: number | null
+          status: string
+          updated_at: string
+          wanted_at: string
+          wanted_rating: number
+        }
+        Insert: {
+          attempts?: number
+          first_attempt_at?: string | null
+          last_error?: string | null
+          paper_id: string
+          scholar_paper_id?: string | null
+          send_after?: string | null
+          sent_at?: string | null
+          sent_rating?: number | null
+          status?: string
+          updated_at?: string
+          wanted_at?: string
+          wanted_rating: number
+        }
+        Update: {
+          attempts?: number
+          first_attempt_at?: string | null
+          last_error?: string | null
+          paper_id?: string
+          scholar_paper_id?: string | null
+          send_after?: string | null
+          sent_at?: string | null
+          sent_rating?: number | null
+          status?: string
+          updated_at?: string
+          wanted_at?: string
+          wanted_rating?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "scholar_inbox_sync_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: true
+            referencedRelation: "papers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "scholar_inbox_sync_paper_id_fkey"
+            columns: ["paper_id"]
+            isOneToOne: true
+            referencedRelation: "papers_public"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       telegram_updates: {
         Row: {
           received_at: string
@@ -592,11 +652,63 @@ export type Database = {
           paper_id: string
         }[]
       }
+      claim_scholar_inbox_ratings: {
+        Args: { p_lease?: string; p_limit?: number }
+        Returns: {
+          attempts: number
+          first_attempt_at: string | null
+          last_error: string | null
+          paper_id: string
+          scholar_paper_id: string | null
+          send_after: string | null
+          sent_at: string | null
+          sent_rating: number | null
+          status: string
+          updated_at: string
+          wanted_at: string
+          wanted_rating: number
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "scholar_inbox_sync"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       kick_paper_worker: { Args: never; Returns: number }
       paper_worker_has_due_work: {
         Args: { p_stale_before?: string }
         Returns: boolean
       }
+      queue_unsent_scholar_inbox_ratings: { Args: never; Returns: number }
+      record_scholar_inbox_rating_sent: {
+        Args: {
+          p_paper_id: string
+          p_rating: number
+          p_scholar_paper_id?: string
+        }
+        Returns: {
+          attempts: number
+          first_attempt_at: string | null
+          last_error: string | null
+          paper_id: string
+          scholar_paper_id: string | null
+          send_after: string | null
+          sent_at: string | null
+          sent_rating: number | null
+          status: string
+          updated_at: string
+          wanted_at: string
+          wanted_rating: number
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "scholar_inbox_sync"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      scholar_inbox_sync_is_paused: { Args: never; Returns: boolean }
       store_paper_analysis: {
         Args: {
           p_brief: Json

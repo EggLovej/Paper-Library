@@ -17,6 +17,7 @@ import {
 } from "./paper-ui";
 import { PaperBrief, PaperCloserLook } from "./paper-brief";
 import { RatingPicker } from "./rating-picker";
+import { ScholarInboxChip } from "./scholar-inbox-chip";
 import { StatusPill } from "./status-pill";
 import type {
   AnalysisModelOption,
@@ -203,6 +204,9 @@ export function PaperDetailPanel({
                   >
                     {formatLabel(paper.rating)}
                   </span>
+                ) : null}
+                {isAdmin && paper.scholar_inbox ? (
+                  <ScholarInboxChip info={paper.scholar_inbox} />
                 ) : null}
                 <span className="rounded-full bg-[var(--desk-surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--desk-muted)] ring-1 ring-inset ring-[var(--desk-border)]">
                   {paper.arxiv_id}

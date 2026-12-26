@@ -11,6 +11,7 @@ import {
   PaperRefusedError,
   classifyPaperProcessingError,
 } from "@/lib/paper-processing-errors";
+import { runScholarInboxSync } from "@/lib/scholar-inbox/run";
 import type { Database } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 import { announcePaper } from "@/lib/telegram/notify";
@@ -473,15 +474,20 @@ export async function runPaperWorker(
       });
     });
 
+    const deadlineMs =
+      startedAtMs + maxDurationSeconds * 1000 - INVOCATION_MARGIN_MS;
     const results = await runWorkerLoop({
-      deadlineMs:
-        startedAtMs + maxDurationSeconds * 1000 - INVOCATION_MARGIN_MS,
+      deadlineMs,
       processNextJob: async () => {
         const job = await claimNextPaperProcessingJob(supabase);
 
         return job ? processClaimedJob(supabase, job, source) : null;
       },
     });
+
+    // Ratings for Scholar Inbox go out after the papers, in the time that is
+    // left. A rating that does not fit waits for the next run.
+    await runScholarInboxSync(supabase, { deadlineMs });
 
     if (results.length > 0) {
       await logSystemAuditEvent(supabase, {
