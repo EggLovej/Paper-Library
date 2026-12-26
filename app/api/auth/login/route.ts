@@ -1,17 +1,10 @@
 import {
   createAdminCookie,
-  createAdminSessionToken,
   forbiddenOriginResponse,
   isTrustedOriginRequest,
-  isValidAdminPassword,
 } from "@/lib/auth/admin";
 import { invalidJsonResponse } from "@/lib/api/responses";
-import { logAdminAuditEvent } from "@/lib/auth/audit";
-import {
-  isLoginRateLimited,
-  recordLoginAttempt,
-} from "@/lib/auth/login-rate-limit";
-import { getRequestIdentifier } from "@/lib/auth/request-metadata";
+import { isLoginBlocked, signInWithPassword } from "@/lib/auth/login";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
@@ -26,14 +19,8 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseServerClient();
-  const identifier = getRequestIdentifier(request);
 
-  if (await isLoginRateLimited(supabase, identifier)) {
-    await logAdminAuditEvent(supabase, request, {
-      action: "admin_login_rate_limited",
-      metadata: { identifier },
-    });
-
+  if (await isLoginBlocked(supabase, request)) {
     return Response.json(
       { error: "Too many failed login attempts. Try again later." },
       { status: 429 },
@@ -52,40 +39,18 @@ export async function POST(request: Request) {
     return Response.json({ error: "Password is required." }, { status: 400 });
   }
 
-  try {
-    if (!isValidAdminPassword(body.password)) {
-      await recordLoginAttempt({ supabase, identifier, success: false });
-      await logAdminAuditEvent(supabase, request, {
-        action: "admin_login_failed",
-        metadata: { identifier },
-      });
+  const attempt = await signInWithPassword(supabase, request, body.password);
 
-      return Response.json({ error: "Invalid password." }, { status: 401 });
-    }
-
-    await recordLoginAttempt({ supabase, identifier, success: true });
-    await logAdminAuditEvent(supabase, request, {
-      action: "admin_login_succeeded",
-      metadata: { identifier },
-    });
-
-    return Response.json(
-      { isAdmin: true },
-      {
-        headers: {
-          "Set-Cookie": createAdminCookie(createAdminSessionToken()),
-        },
-      },
-    );
-  } catch (error) {
-    return Response.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Admin auth is not configured.",
-      },
-      { status: 500 },
-    );
+  if (attempt.status === "wrong_password") {
+    return Response.json({ error: "Invalid password." }, { status: 401 });
   }
+
+  if (attempt.status === "not_configured") {
+    return Response.json({ error: attempt.message }, { status: 500 });
+  }
+
+  return Response.json(
+    { isAdmin: true },
+    { headers: { "Set-Cookie": createAdminCookie(attempt.token) } },
+  );
 }

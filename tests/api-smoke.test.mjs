@@ -446,3 +446,105 @@ test("the job runner answers only its secret", async (t) => {
   assert.equal(withSecret.status, 500);
   assert.match((await withSecret.json()).error, /Supabase is not configured/i);
 });
+
+// The hidden fields of the login form, which name its server action. A
+// browser without JavaScript posts them along with the password.
+function readHiddenFields(html) {
+  const unescape = (text) =>
+    text
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+  const fields = new Map();
+
+  for (const match of html.matchAll(
+    /<input type="hidden" name="([^"]+)"(?: value="([^"]*)")?/g,
+  )) {
+    fields.set(unescape(match[1]), unescape(match[2] ?? ""));
+  }
+
+  return fields;
+}
+
+test("the Triage screen is behind the login page", async (t) => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+
+  const visitor = await fetch(`${server.baseUrl}/triage`, {
+    redirect: "manual",
+  });
+  assert.equal(visitor.status, 307);
+  assert.equal(visitor.headers.get("location"), "/login?next=/triage");
+
+  const loginPage = await fetch(`${server.baseUrl}/login?next=/triage`);
+  const loginHtml = await loginPage.text();
+  assert.equal(loginPage.status, 200);
+  assert.match(loginHtml, /Sign in/);
+  // A visitor is shown nothing of the owner's screens.
+  assert.doesNotMatch(loginHtml, /href="\/triage"/);
+  assert.doesNotMatch(loginHtml, /Reading/);
+
+  const fields = readHiddenFields(loginHtml);
+  assert.equal(fields.get("next"), "/triage");
+
+  // An address on another site is not kept as the place to go next.
+  const hostilePage = await fetch(
+    `${server.baseUrl}/login?next=${encodeURIComponent("//example.com/x")}`,
+  );
+  assert.equal(readHiddenFields(await hostilePage.text()).get("next"), "/triage");
+
+  async function submit(password, origin) {
+    const body = new FormData();
+
+    for (const [name, value] of fields) {
+      body.set(name, value);
+    }
+
+    body.set("password", password);
+
+    return fetch(`${server.baseUrl}/login?next=/triage`, {
+      method: "POST",
+      body,
+      redirect: "manual",
+      headers: { Origin: origin },
+    });
+  }
+
+  const wrong = await submit("not-the-password", server.baseUrl);
+  assert.equal(wrong.status, 200);
+  assert.equal(wrong.headers.get("set-cookie"), null);
+  assert.match(await wrong.text(), /That password is not right\./);
+
+  // The right password, but posted from another site.
+  const foreign = await submit("test-password", "https://example.com");
+  assert.notEqual(foreign.status, 303);
+  assert.equal(foreign.headers.get("set-cookie"), null);
+  await foreign.arrayBuffer();
+
+  const right = await submit("test-password", server.baseUrl);
+  assert.equal(right.status, 303);
+  assert.match(right.headers.get("location") ?? "", /\/triage$/);
+
+  const cookie = right.headers.get("set-cookie") ?? "";
+  assert.match(cookie, /^__Host-paper_library_admin=/);
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /SameSite=strict/i);
+  assert.match(cookie, /Secure/i);
+  assert.match(cookie, /Path=\//i);
+
+  // The cookie is the one the API accepts, and the login page now sends the
+  // owner straight on.
+  const session = await fetch(`${server.baseUrl}/api/auth/session`, {
+    headers: { Cookie: cookie.split(";")[0] },
+  });
+  assert.equal((await session.json()).isAdmin, true);
+
+  const loginAgain = await fetch(`${server.baseUrl}/login?next=/triage`, {
+    headers: { Cookie: cookie.split(";")[0] },
+    redirect: "manual",
+  });
+  assert.equal(loginAgain.status, 307);
+  assert.equal(loginAgain.headers.get("location"), "/triage");
+});

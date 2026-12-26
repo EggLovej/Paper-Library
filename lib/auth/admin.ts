@@ -180,6 +180,17 @@ export function createAdminCookie(token: string) {
   ].join("; ");
 }
 
+// The same cookie for a server action, which sets it through next/headers.
+export function getAdminCookieOptions() {
+  return {
+    path: "/",
+    httpOnly: true,
+    sameSite: "strict" as const,
+    maxAge: SESSION_TTL_SECONDS,
+    secure: process.env.NODE_ENV === "production",
+  };
+}
+
 export function clearAdminCookie() {
   return [
     `${ADMIN_COOKIE_NAME}=`,

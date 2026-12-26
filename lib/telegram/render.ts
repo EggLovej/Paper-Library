@@ -1,3 +1,4 @@
+import { listOf, textOf } from "../stored-json.ts";
 import type { InlineButton, OutgoingMessage } from "./client.ts";
 
 // What the bot says. Everything here turns stored data into message text and
@@ -141,28 +142,6 @@ function clip(text: string, maxLength: number) {
 function visibleLength(html: string) {
   return html.replace(/<[^>]+>/g, "").replace(/&(?:amp|lt|gt|quot);/g, "&")
     .length;
-}
-
-function textOf(value: unknown, key: string) {
-  if (value && typeof value === "object" && key in value) {
-    const found = (value as Record<string, unknown>)[key];
-
-    return typeof found === "string" && found.trim().length > 0
-      ? found.trim()
-      : null;
-  }
-
-  return null;
-}
-
-function listOf(value: unknown, key: string): unknown[] {
-  if (value && typeof value === "object" && key in value) {
-    const found = (value as Record<string, unknown>)[key];
-
-    return Array.isArray(found) ? found : [];
-  }
-
-  return [];
 }
 
 export function getPaperUrl(baseUrl: string, arxivId: string) {

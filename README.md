@@ -41,6 +41,7 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - **Queue runner:** manual Summarize clears all ready jobs; automatic post-ingest processing stays intentionally small.
 - **Activity/Ops:** clickable issue tiles explain what is blocked and open the papers concerned.
 - **Telegram loop:** each paper arrives as a card and is decided with one tap, without opening a browser.
+- **Triage screen:** `/triage` shows the owner the waiting papers one at a time, best first. Decide with a button or a key: S save, X skip, L later, U undo, J and K to move, O for the PDF, D for details. It is the first screen of a new interface and sits behind `/login`; the rest of the app still uses the first one.
 
 ## Local Setup
 
