@@ -11,6 +11,7 @@ import {
 import {
   parseScholarInboxLoginKey,
   parseScholarInboxSyncMode,
+  scholarInboxSyncRunsHere,
 } from "../lib/scholar-inbox/config.ts";
 import { describePaperSync } from "../lib/scholar-inbox/status.ts";
 import {
@@ -504,6 +505,21 @@ test("the mode comes from the environment, and a typing mistake switches the syn
   assert.equal(parseScholarInboxSyncMode("dry-run"), "dry_run");
   assert.equal(parseScholarInboxSyncMode("off"), "off");
   assert.equal(parseScholarInboxSyncMode("yes"), "off");
+});
+
+test("only the live site works through the queue", () => {
+  // On Vercel: the production deployment, whatever else is set.
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "production" }), true);
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "production", SCHOLAR_INBOX_SYNC: "off" }), true);
+  // A preview shares the live database but not its settings.
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "preview" }), false);
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "preview", SCHOLAR_INBOX_SYNC: "on" }), false);
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "development", SCHOLAR_INBOX_SYNC: "dry_run" }), false);
+  // Elsewhere: only where the sync was switched on for this copy on purpose.
+  assert.equal(scholarInboxSyncRunsHere({}), false);
+  assert.equal(scholarInboxSyncRunsHere({ SCHOLAR_INBOX_SYNC: "  " }), false);
+  assert.equal(scholarInboxSyncRunsHere({ SCHOLAR_INBOX_SYNC: "dry_run" }), true);
+  assert.equal(scholarInboxSyncRunsHere({ VERCEL_ENV: "", SCHOLAR_INBOX_SYNC: "on" }), true);
 });
 
 test("the login key may be given alone or as a whole digest link", () => {
