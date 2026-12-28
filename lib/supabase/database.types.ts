@@ -328,6 +328,7 @@ export type Database = {
           processing_model: string | null
           processing_status: string
           rating: string | null
+          read_at: string | null
           relevance: Json | null
           relevance_label: string | null
           relevance_profile_version: number | null
@@ -370,6 +371,7 @@ export type Database = {
           processing_model?: string | null
           processing_status?: string
           rating?: string | null
+          read_at?: string | null
           relevance?: Json | null
           relevance_label?: string | null
           relevance_profile_version?: number | null
@@ -412,6 +414,7 @@ export type Database = {
           processing_model?: string | null
           processing_status?: string
           rating?: string | null
+          read_at?: string | null
           relevance?: Json | null
           relevance_label?: string | null
           relevance_profile_version?: number | null

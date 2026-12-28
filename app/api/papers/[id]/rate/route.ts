@@ -27,7 +27,7 @@ async function findPaperLink(paperId: string) {
     .eq("id", paperId)
     .maybeSingle();
 
-  return data?.arxiv_id ? `/?paper=${encodeURIComponent(data.arxiv_id)}` : "/";
+  return data?.arxiv_id ? `/paper/${encodeURIComponent(data.arxiv_id)}` : "/";
 }
 
 function movedHtml(paperLink: string) {

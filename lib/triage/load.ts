@@ -34,14 +34,15 @@ export async function loadTriageCards(
   return (data ?? []).map(toTriageCard);
 }
 
-export type ShellCounts = { waiting: number; saved: number };
+// "toRead" is what the owner saved and has not marked as read yet.
+export type ShellCounts = { waiting: number; toRead: number };
 
 // The numbers next to the tabs.
 export async function loadShellCounts(
   supabase: SupabaseServerClient,
   now = new Date(),
 ): Promise<ShellCounts> {
-  const [waiting, saved] = await Promise.all([
+  const [waiting, toRead] = await Promise.all([
     supabase
       .from("papers")
       .select("id", { count: "exact", head: true })
@@ -51,15 +52,16 @@ export async function loadShellCounts(
     supabase
       .from("papers")
       .select("id", { count: "exact", head: true })
-      .eq("verdict", "save"),
+      .eq("verdict", "save")
+      .is("read_at", null),
   ]);
-  const error = waiting.error ?? saved.error;
+  const error = waiting.error ?? toRead.error;
 
   if (error) {
     throw new Error(error.message);
   }
 
-  return { waiting: waiting.count ?? 0, saved: saved.count ?? 0 };
+  return { waiting: waiting.count ?? 0, toRead: toRead.count ?? 0 };
 }
 
 // The rest of a paper's brief, or null when there is no such paper.

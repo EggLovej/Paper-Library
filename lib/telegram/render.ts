@@ -145,7 +145,7 @@ function visibleLength(html: string) {
 }
 
 export function getPaperUrl(baseUrl: string, arxivId: string) {
-  return `${baseUrl.replace(/\/+$/, "")}/?paper=${encodeURIComponent(arxivId)}`;
+  return `${baseUrl.replace(/\/+$/, "")}/paper/${encodeURIComponent(arxivId)}`;
 }
 
 function getPdfUrl(arxivId: string) {

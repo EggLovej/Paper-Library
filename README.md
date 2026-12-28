@@ -2,7 +2,7 @@
 
 Sort papers before they rot in your inbox.
 
-ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, has a model read each one, sends each one to Telegram as a card to decide on with one tap, and keeps the whole triage loop visible in a clean ops view.
+ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv links into a searchable paper library. It queues papers, has a model read each one, and puts each one in front of you as a card to decide on with one tap or one key: in Telegram, or on the Triage screen.
 
 ![ArXiv Sieve screenshot](public/screenshot.webp)
 
@@ -13,16 +13,16 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 - Marks successfully ingested Gmail threads processed, with an opt-in read toggle.
 - Resolves Scholar Inbox links without leaking private `sha_key` values.
 - Queues papers in Supabase and processes ready jobs with retry/backoff.
-- Reads each paper with Claude and writes a brief in four sections: the verdict, a short summary, what the paper adds, and two projects worth trying. Each section also comes in plain English. A second tab holds the claims with their evidence, the method, reasons for doubt and what to read in ten minutes.
-- Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the curator sees this verdict.
-- Lets the curator have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
+- Reads each paper with Claude and writes a brief in four sections: the verdict, a short summary, what the paper adds, and two projects worth trying. The summary, what the paper adds and the projects also come in plain English. Below them are the claims with their evidence, the method, reasons for doubt and what to read in ten minutes.
+- Judges each paper against your interest profile (read, skim or skip, with the reason) and points to related papers already in the library. Only the owner sees this verdict.
+- Lets the owner have a paper analysed again by a chosen model (Claude or Gemini) and switch between the models' briefs.
 - Sends each new paper to your Telegram chat as a card with Save, Skip and Later (see Telegram).
 - Passes your verdicts back to Scholar Inbox as thumbs-up and thumbs-down, ten minutes after you decide (see Scholar Inbox).
 - Provides a dev-mode Chrome extension for adding arXiv pages with an optional initial verdict.
-- Lets the curator rate papers, save project ideas, and delete, re-analyze or retry papers.
-- Keeps `/api/papers` public while all write actions require the curator passphrase cookie. Visitors get the briefs; verdicts, relevance notes and processing details go to the curator only.
-- Includes Activity/Ops views for current issues plus append-only event history: ingests, queue runs, job claims/completions/retries, how each paper was announced, and curator actions.
-- Adds paper, project, author, and model views with search, filters, grid/list modes, and lightweight ranking.
+- Lets the owner decide on papers, mark saved ones as read, save project ideas, and toss, re-analyze or retry papers.
+- Keeps the library and the briefs public. Verdicts, relevance notes, the reading list and processing details go to the owner only, and every change needs the owner's session.
+- Shows in Settings whether papers are coming in and being read, and which ones failed.
+- Searches the library and filters it by tag, author and date, and for the owner by status and source. The filters are part of the page address, so they survive a reload and the Back button.
 - Ships a lightweight PWA manifest so the existing mobile web flow can evolve toward web push before any native app work.
 
 ## Stack
@@ -36,12 +36,18 @@ ArXiv Sieve is a small research desk for turning Scholar Inbox emails and arXiv 
 
 ## Product Shape
 
-- **Public library:** anyone can browse papers.
-- **Curator mode:** one passphrase unlocks write operations.
-- **Queue runner:** manual Summarize clears all ready jobs; automatic post-ingest processing stays intentionally small.
-- **Activity/Ops:** clickable issue tiles explain what is blocked and open the papers concerned.
-- **Telegram loop:** each paper arrives as a card and is decided with one tap, without opening a browser.
-- **Triage screen:** `/triage` shows the owner the waiting papers one at a time, best first. Decide with a button or a key: S save, X skip, L later, U undo, J and K to move, O for the PDF, D for details. It is the first screen of a new interface and sits behind `/login`; the rest of the app still uses the first one.
+One column, three tabs and a settings icon. On a phone the tabs sit at the bottom.
+
+- **Triage** `/triage`: the waiting papers one at a time, best first. Decide with a button or a key: S save, X skip, L later, U undo, J and K to move, O for the PDF, D for details. Owner only.
+- **Reading** `/reading`: what you saved, unread first, with the projects you kept from briefs. Owner only.
+- **Library** `/library`: every paper, with search and filters. Public. The owner also sees where each paper stands and can add one by its address.
+- **A paper** `/paper/<arXiv id>`: the brief for everyone. The owner also gets why it was judged the way it was, the buttons to decide, related papers in the library, and the tools to analyse it again or toss it.
+- **Settings** `/settings`: the interest profile, Telegram, Scholar Inbox, the browser extension, light or dark, and a small health panel. Owner only.
+- **Sign in** `/login`: one password. A visitor sees the library and a small "Sign in" link.
+
+The pages are rendered on the server. Public pages read only the `papers_public` view, which has no verdict and no relevance note in it. Every change goes through a server action that checks the owner's session itself.
+
+The look lives in `app/styles/globals.css` (colours for light and dark as CSS variables) and `components/ui/` (Button, Card, Pill, Sheet and a few more). The theme follows the device unless you choose one in Settings.
 
 ## Local Setup
 
@@ -101,7 +107,7 @@ A paper gets two results from two separate model calls:
   and is shown to visitors.
 - **The relevance note** is the verdict: read, skim or skip, a score from 1 to 5
   for ordering, and the reason. The model gets your interest profile, the brief,
-  and a shortlist of library papers that look related. Only the curator sees
+  and a shortlist of library papers that look related. Only the owner sees
   the note.
 
 A PDF may have up to 80 MB. Claude takes a PDF inside a request only up to
@@ -109,27 +115,26 @@ about 24 MB, so a larger one is uploaded to Claude's file storage first, read
 from there, and deleted again after the read. Gemini gets every PDF inside the
 request and has not been tried on PDFs that large.
 
-An open paper shows them on two tabs:
+A paper's page shows the brief top to bottom:
 
-- **Brief** has four sections: the verdict, a short summary, what the paper
-  adds to research, and two projects worth trying. The projects are the two
-  with the most gain (scientific contribution, fun or practical use) for the
-  least cost (time and money), each with an estimate of both. They are written
-  without knowing who reads them, like the rest of the brief, and the curator
-  can save one to the project list.
-- **Closer look** has what stands behind the summary: the claims with their
-  evidence and where to check it in the PDF, the method, reasons for doubt, what
-  to read in ten minutes, and the links printed in the paper.
+- **Short summary** and **What it adds** to research.
+- **Claims and evidence**, with where to check each one in the PDF, then how
+  the method works, reasons for doubt and what to read in ten minutes.
+- **Two projects worth trying**: the two with the most gain (scientific
+  contribution, fun or practical use) for the least cost (time and money), each
+  with an estimate of both. They are written without knowing who reads them,
+  like the rest of the brief, and the owner can save one to the reading list.
+- The links printed in the paper.
 
-**Explanation lens** switches the Brief tab between **Technical** and **Plain
-English**. The plain version says the same thing with every specialist term
-explained or replaced. It is written in the same model call, so switching costs
-nothing, and the browser remembers the choice. Closer look is technical only.
-Briefs written before the plain versions and the projects existed show the
-technical text until the paper is analysed again.
+A switch at the top changes the summary, what the paper adds and the projects
+between **Technical** and **Plain English**. The plain version says the same
+thing with every specialist term explained or replaced. It is written in the
+same model call, so switching costs nothing, and the choice is remembered on
+the device. The rest is technical only. Briefs written before the plain
+versions and the projects existed show the technical text until the paper is
+analysed again.
 
-The interest profile is a text you write under **Interest profile** in curator
-mode. It is stored in the database (`app_settings`), never in the repository.
+The interest profile is a text you write in Settings. It is stored in the database (`app_settings`), never in the repository.
 Saving a changed profile judges every paper that still waits for a verdict
 again. That takes a few seconds per paper and reads no PDF a second time.
 
@@ -144,7 +149,7 @@ paper, a relevance note about 2 cents.
 
 ### More than one model
 
-Claude reads new papers. In curator mode, an open paper has **Analyze again**
+Claude reads new papers. For the owner, a paper's page has **Analyze again**
 with a choice of model: Claude Opus 5.5 or Gemini 3.8 Flash. A model is
 selectable when its API key is set.
 
@@ -200,22 +205,22 @@ The schema lives in `supabase/migrations/` (see `supabase/README.md` for the wor
 - `papers_public`, a view with the columns a visitor may see
 - `telegram_updates`, the updates Telegram has delivered, so that none is handled twice
 - login rate-limit/audit tables
-- `admin_audit_events`, currently used as the append-only activity log
+- `admin_audit_events`, an append-only log of what the owner and the queue did
 
 ## Telegram
 
 A verdict is one of two decisions, **Save** or **Skip**. **Later** leaves the
 paper undecided and takes it out of the queue for seven days. `lib/verdicts.ts`
 is the only place that writes a verdict, for the web app, the extension and
-the bot. The four ratings of the current interface are kept next
-to it: "Save" and "Reading stack" save, "Toss" skips, and a paper on the
-"Maybe pile" waits for a decision.
+the bot. The four ratings the browser extension still offers are kept next
+to it: "Save" and "Reading stack" save, "Toss" skips, and a paper rated
+"Maybe" waits for a decision.
 
 Setting it up:
 
 1. Create a bot with @BotFather in Telegram and put its token into
    `TELEGRAM_BOT_TOKEN` (Production only), then deploy.
-2. Unlock curator mode, open `/profile` and press **Connect Telegram**. The app
+2. Sign in, open Settings and press **Connect Telegram**. The app
    points the bot at `/api/telegram/webhook` and shows a link to the bot.
 3. Open the link and press Start. The link carries a code that works once, for
    15 minutes. From then on the bot talks to that chat and to no other.
@@ -230,8 +235,8 @@ What arrives:
 - **Likely skips together.** A paper Claude would skip gets no card. Once a day
   (`/api/cron/daily`, 16:00 UTC) the new ones arrive as one list with a single
   "Skip all" button, which skips exactly the papers that list names. A list
-  names at most twelve; the rest come with the next one. A paper you have put
-  on the Maybe pile is never part of a list.
+  names at most twelve; the rest come with the next one. A paper you rated
+  "Maybe" in the browser extension is never part of a list.
 - **Nothing else unasked.** Papers that were waiting before the chat was
   connected only come up when you ask.
 
@@ -251,8 +256,8 @@ without an answer. An update that Telegram delivers twice is handled once.
 Verdicts given with "Skip all" are marked as such (`telegram_bulk`).
 
 If Telegram refuses a card, the paper's job ends as failed with Telegram's
-reason and shows up among the open issues; the paper itself stays readable
-and comes up on `/next`. While no chat is connected, new papers are not
+reason; the paper itself stays readable and comes up on `/next` and on the
+Triage screen. While no chat is connected, new papers are not
 announced anywhere: they wait in the app. A button press that fails halfway
 is not repeated by itself: the card stays as it was, and a second tap does it.
 

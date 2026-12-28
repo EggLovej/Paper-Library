@@ -8,6 +8,12 @@ const ARXIV_URL_PATTERN =
   /https?:\/\/(?:www\.)?arxiv\.(?:org|com)\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?(?:\.pdf)?\/?/i;
 const ARXIV_ID_PATTERN = /\barxiv\s*:\s*([0-9]{4}\.[0-9]{4,5})(?:v[0-9]+)?\b/i;
 
+// Whether a text is an arXiv id as the library keeps it: no version, no
+// address around it.
+export function isArxivId(value: string) {
+  return /^[0-9]{4}\.[0-9]{4,5}$/.test(value);
+}
+
 export function normalizeArxivUrl(rawUrl: string): NormalizedArxivPaper | null {
   let parsedUrl: URL;
 

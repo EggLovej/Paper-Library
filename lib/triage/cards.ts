@@ -1,4 +1,5 @@
 import { RELEVANCE_LABELS, type RelevanceLabel } from "../analysis/schema.ts";
+import { toBriefView } from "../paper/brief-view.ts";
 import { listOf, textOf } from "../stored-json.ts";
 
 // What the Triage screen shows of a paper. A card carries only what the one
@@ -100,48 +101,17 @@ export function toTriageCard(row: TriageRow): TriageCard {
   };
 }
 
-// A link from a brief is printed in the paper and copied by a model. Only a
-// web address becomes a link on the page.
-function isWebAddress(value: string) {
-  try {
-    const url = new URL(value);
-
-    return url.protocol === "https:" || url.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
 export function toPaperDetails(arxivId: string, brief: unknown): PaperDetails {
+  const view = toBriefView(brief);
+
   return {
-    plain: textOf(brief, "tldr_plain"),
-    claims: listOf(brief, "claims").flatMap((entry) => {
-      const claim = textOf(entry, "claim");
-
-      return claim
-        ? [
-            {
-              claim,
-              evidence: textOf(entry, "evidence"),
-              where: textOf(entry, "where"),
-            },
-          ]
-        : [];
-    }),
-    method: textOf(brief, "method"),
-    caveats: listOf(brief, "caveats")
-      .filter((caveat): caveat is string => typeof caveat === "string")
-      .map((caveat) => caveat.trim())
-      .filter((caveat) => caveat.length > 0),
-    novelty: textOf(brief, "novelty"),
-    readingGuide: textOf(brief, "reading_guide"),
-    links: listOf(brief, "links").flatMap((entry) => {
-      const url = textOf(entry, "url");
-
-      return url && isWebAddress(url)
-        ? [{ kind: textOf(entry, "kind") ?? "other", url }]
-        : [];
-    }),
+    plain: view.tldrPlain,
+    claims: view.claims,
+    method: view.method,
+    caveats: view.caveats,
+    novelty: view.novelty,
+    readingGuide: view.readingGuide,
+    links: view.links,
     abstractUrl: `https://arxiv.org/abs/${arxivId}`,
   };
 }

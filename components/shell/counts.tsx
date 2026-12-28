@@ -11,9 +11,9 @@ import {
 
 import type { ShellCounts } from "@/lib/triage/load";
 
-// The numbers next to the tabs. The server counts once when the page loads;
-// after that a screen moves them itself as the owner decides, so they keep up
-// without asking the server again.
+// The numbers next to the tabs. The server counts whenever it draws the
+// frame; in between, a screen moves them itself as the owner decides, so
+// they keep up without asking the server again.
 
 type CountsContextValue = {
   // Null for a visitor, who is shown no counts.
@@ -26,24 +26,53 @@ const CountsContext = createContext<CountsContextValue>({
   adjust() {},
 });
 
+type Moves = { since: ShellCounts | null; waiting: number; toRead: number };
+
 export function ShellCountsProvider({
-  initial,
+  fromServer,
   children,
 }: {
-  initial: ShellCounts | null;
+  fromServer: ShellCounts | null;
   children: ReactNode;
 }) {
-  const [counts, setCounts] = useState(initial);
-  const adjust = useCallback((change: Partial<ShellCounts>) => {
-    setCounts(
-      (current) =>
-        current && {
-          waiting: Math.max(0, current.waiting + (change.waiting ?? 0)),
-          saved: Math.max(0, current.saved + (change.saved ?? 0)),
-        },
-    );
-  }, []);
-  const value = useMemo(() => ({ counts, adjust }), [counts, adjust]);
+  // What the screens moved since the server last counted. A new count from
+  // the server already includes those moves, so they start again at zero.
+  const [moves, setMoves] = useState<Moves>({
+    since: fromServer,
+    waiting: 0,
+    toRead: 0,
+  });
+  const current =
+    moves.since === fromServer
+      ? moves
+      : { since: fromServer, waiting: 0, toRead: 0 };
+  const adjust = useCallback(
+    (change: Partial<ShellCounts>) => {
+      setMoves((previous) => {
+        const base =
+          previous.since === fromServer
+            ? previous
+            : { since: fromServer, waiting: 0, toRead: 0 };
+
+        return {
+          since: fromServer,
+          waiting: base.waiting + (change.waiting ?? 0),
+          toRead: base.toRead + (change.toRead ?? 0),
+        };
+      });
+    },
+    [fromServer],
+  );
+  const value = useMemo(
+    () => ({
+      counts: fromServer && {
+        waiting: Math.max(0, fromServer.waiting + current.waiting),
+        toRead: Math.max(0, fromServer.toRead + current.toRead),
+      },
+      adjust,
+    }),
+    [fromServer, current.waiting, current.toRead, adjust],
+  );
 
   return <CountsContext value={value}>{children}</CountsContext>;
 }

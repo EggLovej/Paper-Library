@@ -43,7 +43,7 @@ const NOT_SAVED: DecisionResult = { ok: false, reason: "failed" };
 function countChange(action: DeckAction, direction: 1 | -1) {
   return {
     waiting: -direction,
-    saved: action === "save" ? direction : 0,
+    toRead: action === "save" ? direction : 0,
   };
 }
 

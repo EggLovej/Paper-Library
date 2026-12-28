@@ -20,7 +20,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   }
 
   return (
-    <Shell signedIn={false} counts={null}>
+    <Shell signedIn={false} counts={null} catchUp={false}>
       <div className="mx-auto w-full max-w-[400px] pt-6 sm:pt-10">
         <Card variant="focus" className="p-6">
           <h1 className="text-2xl font-medium tracking-tight">Sign in</h1>

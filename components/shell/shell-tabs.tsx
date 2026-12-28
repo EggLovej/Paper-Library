@@ -7,25 +7,41 @@ import { useShellCounts } from "./counts";
 
 // The three destinations. On a phone they sit at the bottom of the screen,
 // where a thumb reaches them; from tablet width up they sit in the top bar.
+// A visitor has the library only.
 
-const TAB = "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium";
+const TAB =
+  "inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-sm font-medium";
 
-function Count({ value, active }: { value: number | undefined; active: boolean }) {
-  if (value === undefined) {
-    return null;
-  }
-
+function Tab({
+  href,
+  active,
+  count,
+  children,
+}: {
+  href: string;
+  active: boolean;
+  count?: number;
+  children: string;
+}) {
   return (
-    <span className={`tabular-nums ${active ? "opacity-70" : "text-muted"}`}>
-      {value}
-    </span>
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={`${TAB} ${active ? "bg-ink text-surface" : "text-ink hover:bg-line"}`}
+    >
+      {children}
+      {count === undefined ? null : (
+        <span className={`tabular-nums ${active ? "opacity-70" : "text-muted"}`}>
+          {count}
+        </span>
+      )}
+    </Link>
   );
 }
 
 export function ShellTabs({ signedIn }: { signedIn: boolean }) {
   const pathname = usePathname();
   const { counts } = useShellCounts();
-  const onTriage = pathname.startsWith("/triage");
 
   return (
     <nav
@@ -34,29 +50,31 @@ export function ShellTabs({ signedIn }: { signedIn: boolean }) {
     >
       {signedIn ? (
         <>
-          <Link
+          <Tab
             href="/triage"
-            aria-current={onTriage ? "page" : undefined}
-            className={`${TAB} ${onTriage ? "bg-ink text-surface" : "text-ink hover:bg-line"}`}
+            active={pathname.startsWith("/triage")}
+            count={counts?.waiting}
           >
             Triage
-            <Count value={counts?.waiting} active={onTriage} />
-          </Link>
-          {/* The reading list is the next screen to be built. */}
-          <span
-            aria-disabled="true"
-            title="The reading list is not built yet"
-            className={`${TAB} cursor-default text-muted`}
+          </Tab>
+          <Tab
+            href="/reading"
+            active={pathname.startsWith("/reading")}
+            count={counts?.toRead}
           >
             Reading
-            <Count value={counts?.saved} active={false} />
-          </span>
+          </Tab>
         </>
       ) : null}
-      {/* Until the new library exists, this leads to the first interface. */}
-      <Link href="/" className={`${TAB} text-ink hover:bg-line`}>
+      {/* A paper's page belongs to the library. */}
+      <Tab
+        href="/library"
+        active={
+          pathname.startsWith("/library") || pathname.startsWith("/paper/")
+        }
+      >
         Library
-      </Link>
+      </Tab>
     </nav>
   );
 }

@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    background_color: "#f8f4ea",
-    theme_color: "#0f766e",
+    background_color: "#f6f6f3",
+    theme_color: "#111111",
     icons: [
       {
         src: "/logo.webp",
