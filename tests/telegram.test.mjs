@@ -192,7 +192,7 @@ test("a card says why, what, the evidence and one doubt, and offers the decision
 
   assert.deepEqual(links, [
     "https://arxiv.org/pdf/2612.01234",
-    "https://papers.example/?paper=2612.01234",
+    "https://papers.example/paper/2612.01234",
   ]);
 });
 
@@ -309,7 +309,7 @@ test("the likely skips come as one list with one button for all", () => {
   const { message, listed } = renderLikelySkips(papers, { baseUrl: BASE_URL, listedAt: NOW });
 
   assert.match(message.text, /<b>3 likely skips<\/b>/);
-  assert.match(message.text, /1\. <a href="https:\/\/papers\.example\/\?paper=2612\.10000">Paper 1<\/a>/);
+  assert.match(message.text, /1\. <a href="https:\/\/papers\.example\/paper\/2612\.10000">Paper 1<\/a>/);
   assert.match(message.text, /3\. <a [^>]+>Paper 3<\/a>\n    Outside your topics\./);
   assert.deepEqual(listed, papers);
   assert.deepEqual(buttonTexts(message), ["Skip all 3"]);

@@ -1,7 +1,11 @@
 import type { Json } from "@/lib/supabase/database.types";
 import type { SupabaseServerClient } from "@/lib/supabase/server";
 
-import { getRequestIp, getRequestUserAgent } from "./request-metadata";
+import {
+  getRequestIp,
+  getRequestUserAgent,
+  type HeaderSource,
+} from "./request-metadata";
 
 type AuditEvent = {
   action: string;
@@ -13,7 +17,7 @@ type AuditEvent = {
 async function insertAuditEvent(
   supabase: SupabaseServerClient | null,
   event: AuditEvent,
-  request?: Request,
+  request?: HeaderSource,
 ) {
   if (!supabase) {
     return { ok: false, error: "Supabase is not configured." };
@@ -45,7 +49,7 @@ async function insertAuditEvent(
 
 export async function logAdminAuditEvent(
   supabase: SupabaseServerClient | null,
-  request: Request,
+  request: HeaderSource,
   event: AuditEvent,
 ) {
   return insertAuditEvent(supabase, event, request);

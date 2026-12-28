@@ -152,9 +152,6 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
   assert.equal(unauthenticatedPost.status, 401);
   assert.match((await unauthenticatedPost.json()).error, /Admin login required/i);
 
-  const unauthenticatedActivity = await fetch(`${server.baseUrl}/api/activity`);
-  assert.equal(unauthenticatedActivity.status, 401);
-
   // The interest profile is private in both directions.
   const unauthenticatedProfile = await fetch(`${server.baseUrl}/api/profile`);
   assert.equal(unauthenticatedProfile.status, 401);
@@ -168,10 +165,6 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     body: JSON.stringify({ statement: "I follow retrieval." }),
   });
   assert.equal(unauthenticatedProfileSave.status, 401);
-
-  const profilePage = await fetch(`${server.baseUrl}/profile`);
-  assert.equal(profilePage.status, 200);
-  assert.match(await profilePage.text(), /Unlock curator mode/);
 
   const badLogin = await fetch(`${server.baseUrl}/api/auth/login`, {
     method: "POST",
@@ -202,76 +195,6 @@ test("API routes enforce auth boundaries and return JSON", async (t) => {
     headers: { Cookie: cookie },
   });
   assert.deepEqual(await authenticatedSession.json(), { isAdmin: true });
-
-  // Analyzing a paper again: only the owner, and only with a model that is
-  // on offer and has its key.
-  const analyzeUrl = `${server.baseUrl}/api/papers/00000000-0000-4000-8000-000000000000/reprocess`;
-  const analyze = (headers, body) =>
-    fetch(analyzeUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: server.baseUrl,
-        ...headers,
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-
-  const analyzeAsVisitor = await analyze({}, { model: "gemini-3.8-flash" });
-  assert.equal(analyzeAsVisitor.status, 401);
-
-  const analyzeUnknownModel = await analyze({ Cookie: cookie }, { model: "gpt-4" });
-  assert.equal(analyzeUnknownModel.status, 400);
-  assert.match((await analyzeUnknownModel.json()).error, /not on offer/i);
-
-  // A model its provider has retired is refused like an unknown one.
-  const analyzeRetiredModel = await analyze(
-    { Cookie: cookie },
-    { model: "gemini-2.5-pro" },
-  );
-  assert.equal(analyzeRetiredModel.status, 400);
-  assert.match((await analyzeRetiredModel.json()).error, /not on offer/i);
-
-  const analyzeWithoutKey = await analyze(
-    { Cookie: cookie },
-    { model: "claude-opus-5-5" },
-  );
-  assert.equal(analyzeWithoutKey.status, 400);
-  assert.match(
-    (await analyzeWithoutKey.json()).error,
-    /Claude Opus 5\.5 cannot be used/,
-  );
-
-  // Without a model the default one is meant, which has no key here.
-  const analyzeDefault = await analyze({ Cookie: cookie });
-  assert.equal(analyzeDefault.status, 400);
-  assert.match((await analyzeDefault.json()).error, /API key is not set/);
-
-  // A usable model gets past the checks, as far as the missing database.
-  const analyzeUsable = await analyze(
-    { Cookie: cookie },
-    { model: "gemini-3.8-flash" },
-  );
-  assert.equal(analyzeUsable.status, 500);
-  assert.match((await analyzeUsable.json()).error, /Supabase is not configured/i);
-
-  const authenticatedActivity = await fetch(`${server.baseUrl}/api/activity`, {
-    headers: { Cookie: cookie },
-  });
-  assert.equal(authenticatedActivity.status, 500);
-  assert.match(
-    (await authenticatedActivity.json()).error,
-    /Supabase is not configured/i,
-  );
-
-  const authenticatedProjects = await fetch(`${server.baseUrl}/api/projects`, {
-    headers: { Cookie: cookie },
-  });
-  assert.equal(authenticatedProjects.status, 500);
-  assert.match(
-    (await authenticatedProjects.json()).error,
-    /Supabase is not configured/i,
-  );
 
   const emptyProfile = await fetch(`${server.baseUrl}/api/profile`, {
     method: "PUT",
@@ -304,21 +227,6 @@ test("configured API routes fail clearly when Supabase is missing", async (t) =>
   const papersResponse = await fetch(`${server.baseUrl}/api/papers`);
   assert.equal(papersResponse.status, 500);
   assert.match((await papersResponse.json()).error, /Supabase is not configured/i);
-
-  // Saved project ideas are private: no anonymous read.
-  const projectsResponse = await fetch(`${server.baseUrl}/api/projects`);
-  assert.equal(projectsResponse.status, 401);
-  assert.match((await projectsResponse.json()).error, /Admin login required/i);
-
-  const unauthenticatedProjectPost = await fetch(`${server.baseUrl}/api/projects`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: server.baseUrl,
-    },
-    body: JSON.stringify({ paperId: "paper-id", ideaText: "Build something" }),
-  });
-  assert.equal(unauthenticatedProjectPost.status, 401);
 
   const ingestUnauthorized = await fetch(
     `${server.baseUrl}/api/ingest/scholar-email`,
@@ -445,4 +353,172 @@ test("the job runner answers only its secret", async (t) => {
   });
   assert.equal(withSecret.status, 500);
   assert.match((await withSecret.json()).error, /Supabase is not configured/i);
+});
+
+// The hidden fields of the login form, which name its server action. A
+// browser without JavaScript posts them along with the password.
+function readHiddenFields(html) {
+  const unescape = (text) =>
+    text
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+  const fields = new Map();
+
+  for (const match of html.matchAll(
+    /<input type="hidden" name="([^"]+)"(?: value="([^"]*)")?/g,
+  )) {
+    fields.set(unescape(match[1]), unescape(match[2] ?? ""));
+  }
+
+  return fields;
+}
+
+test("pages lead visitors and the owner to the right place", async (t) => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+
+  const open = (path, headers = {}) =>
+    fetch(`${server.baseUrl}${path}`, { redirect: "manual", headers });
+  const leadsTo = async (path, target, headers) => {
+    const response = await open(path, headers);
+
+    assert.equal(response.status, 307, `${path} should redirect`);
+    assert.equal(
+      new URL(response.headers.get("location"), server.baseUrl).pathname +
+        new URL(response.headers.get("location"), server.baseUrl).search,
+      target,
+    );
+  };
+
+  // The front door: a visitor looks around, the owner decides.
+  await leadsTo("/", "/library");
+
+  const login = await fetch(`${server.baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: server.baseUrl },
+    body: JSON.stringify({ password: "test-password" }),
+  });
+  const cookie = login.headers.get("set-cookie");
+  assert(cookie, "login should set an admin cookie");
+
+  await leadsTo("/", "/triage", { Cookie: cookie });
+
+  // Links from before papers had pages of their own.
+  await leadsTo("/?paper=2412.07947", "/paper/2412.07947");
+  await leadsTo("/?paper=..%2Flogin", "/library");
+  await leadsTo("/profile", "/settings");
+
+  // The owner's screens send a visitor to the login page and back.
+  await leadsTo("/reading", "/login?next=/reading");
+  await leadsTo("/settings", "/login?next=/settings");
+
+  // An address that cannot be a paper is not looked up at all.
+  const notAPaper = await open("/paper/not-a-paper");
+  assert.equal(notAPaper.status, 404);
+  assert.match(await notAPaper.text(), /This page does not exist/);
+
+  const nowhere = await open("/no-such-page");
+  assert.equal(nowhere.status, 404);
+  assert.match(await nowhere.text(), /This page does not exist/);
+
+  // The routes of the first interface are gone.
+  for (const path of ["/api/activity", "/api/projects"]) {
+    assert.equal((await open(path)).status, 404, `${path} should be gone`);
+  }
+
+  for (const path of [
+    "/api/papers/00000000-0000-4000-8000-000000000000/retry",
+    "/api/papers/00000000-0000-4000-8000-000000000000/reprocess",
+  ]) {
+    const response = await fetch(`${server.baseUrl}${path}`, {
+      method: "POST",
+      headers: { Origin: server.baseUrl, Cookie: cookie },
+    });
+
+    assert.equal(response.status, 404, `${path} should be gone`);
+  }
+});
+
+test("the Triage screen is behind the login page", async (t) => {
+  const server = await startTestServer();
+  t.after(() => server.close());
+
+  const visitor = await fetch(`${server.baseUrl}/triage`, {
+    redirect: "manual",
+  });
+  assert.equal(visitor.status, 307);
+  assert.equal(visitor.headers.get("location"), "/login?next=/triage");
+
+  const loginPage = await fetch(`${server.baseUrl}/login?next=/triage`);
+  const loginHtml = await loginPage.text();
+  assert.equal(loginPage.status, 200);
+  assert.match(loginHtml, /Sign in/);
+  // A visitor is shown nothing of the owner's screens.
+  assert.doesNotMatch(loginHtml, /href="\/triage"/);
+  assert.doesNotMatch(loginHtml, /Reading/);
+
+  const fields = readHiddenFields(loginHtml);
+  assert.equal(fields.get("next"), "/triage");
+
+  // An address on another site is not kept as the place to go next.
+  const hostilePage = await fetch(
+    `${server.baseUrl}/login?next=${encodeURIComponent("//example.com/x")}`,
+  );
+  assert.equal(readHiddenFields(await hostilePage.text()).get("next"), "/triage");
+
+  async function submit(password, origin) {
+    const body = new FormData();
+
+    for (const [name, value] of fields) {
+      body.set(name, value);
+    }
+
+    body.set("password", password);
+
+    return fetch(`${server.baseUrl}/login?next=/triage`, {
+      method: "POST",
+      body,
+      redirect: "manual",
+      headers: { Origin: origin },
+    });
+  }
+
+  const wrong = await submit("not-the-password", server.baseUrl);
+  assert.equal(wrong.status, 200);
+  assert.equal(wrong.headers.get("set-cookie"), null);
+  assert.match(await wrong.text(), /That password is not right\./);
+
+  // The right password, but posted from another site.
+  const foreign = await submit("test-password", "https://example.com");
+  assert.notEqual(foreign.status, 303);
+  assert.equal(foreign.headers.get("set-cookie"), null);
+  await foreign.arrayBuffer();
+
+  const right = await submit("test-password", server.baseUrl);
+  assert.equal(right.status, 303);
+  assert.match(right.headers.get("location") ?? "", /\/triage$/);
+
+  const cookie = right.headers.get("set-cookie") ?? "";
+  assert.match(cookie, /^__Host-paper_library_admin=/);
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /SameSite=strict/i);
+  assert.match(cookie, /Secure/i);
+  assert.match(cookie, /Path=\//i);
+
+  // The cookie is the one the API accepts, and the login page now sends the
+  // owner straight on.
+  const session = await fetch(`${server.baseUrl}/api/auth/session`, {
+    headers: { Cookie: cookie.split(";")[0] },
+  });
+  assert.equal((await session.json()).isAdmin, true);
+
+  const loginAgain = await fetch(`${server.baseUrl}/login?next=/triage`, {
+    headers: { Cookie: cookie.split(";")[0] },
+    redirect: "manual",
+  });
+  assert.equal(loginAgain.status, 307);
+  assert.equal(loginAgain.headers.get("location"), "/triage");
 });
